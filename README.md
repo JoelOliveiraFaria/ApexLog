@@ -1,33 +1,46 @@
 # ApexLog
 
-ApexLog turns a motorcycle's OBD-II port into a trip logger. Pair a Bluetooth ELM327 adapter with the Android app, ride, and ApexLog records RPM, speed, throttle position, and engine temperature for the whole trip. Everything runs on the phone: no server, no account, no internet.
+ApexLog turns a motorcycle's OBD-II port into a trip logger. Pair a Bluetooth ELM327 adapter with the Android app, ride, and ApexLog records RPM, speed, throttle position and engine temperature for the whole trip, plus the route if GPS is on. Everything runs on the phone: no server, no account, no internet (the street map under a route is the one optional exception).
 
 ## How it works
 
-1. **Pair** — the app connects to an ELM327 BLE adapter plugged into the motorcycle's OBD-II port.
-2. **Ride** — while recording, it polls the bike's PIDs (RPM, speed, throttle, coolant temp) roughly every 150ms. An Android foreground service keeps polling alive even with the screen locked, and samples are written to the phone's SQLite database in batches every second, so a killed app loses at most about one second of data.
-3. **Finish** — ending the trip computes distance, max/average speed, max RPM and max engine temperature from the recorded samples. A failed PID read is stored as `null` (never `0`) and ignored by the statistics.
-4. **Recover** — a trip left open because the app was killed is closed automatically on the next launch, using the last recorded sample as its end.
+1. **Connect.** The app connects by itself to an ELM327 BLE adapter plugged into the motorcycle's OBD-II port. The first time you pick the adapter from a list; after that it reconnects on its own, with growing waits (1 s, 2 s, 5 s, 10 s), and notices when the ignition is off.
+2. **Ride.** A trip starts by itself when the speed stays above 5 km/h for 3 s, and ends when the bike stops answering for 10 s or Bluetooth is lost for 3 min (all three are adjustable). While recording, the app polls RPM, speed, throttle and coolant temperature every ~150 ms and, when GPS is on, stores the position with each reading. An Android foreground service keeps this alive with the screen locked, and samples are written to the phone's SQLite database every second, so a killed app loses at most about a second of data.
+3. **Finish.** Ending a trip computes distance, max and average speed, max RPM and max engine temperature. A failed PID read is stored as `null` (never `0`) and ignored by the statistics. Automatic trips shorter than 1 min or 200 m are discarded.
+4. **Review.** Each trip has its figures, charts (speed, RPM, throttle, temperature), a route map and a CSV export. A saved trip can also be replayed on the live screen.
+5. **Recover.** A trip left open because the app was killed is closed on the next launch, using the last recorded sample as its end.
 
-Motorcycles (make, model, year, nickname) are stored locally; the CFMOTO 450 SR is created on first launch.
+## Screens
+
+Three tabs in a floating glass bar:
+
+- **Ao vivo (live).** Speed inside an RPM ring, throttle, engine temperature, recording state and a manual start/stop button. When there is no connection it shows what to do next (grant permissions, turn Bluetooth on, choose the adapter).
+- **Viagens (trips).** The list of trips, and a detail page with the figures, the charts, the route map, CSV export, replay and delete.
+- **Definições (settings).** Active motorcycle, saved adapter, automatic recording thresholds, GPS and map options, units (metric or imperial) and theme (light or dark).
+
+The route is always drawn from the GPS points. With internet and the "Ruas e percurso" option, OpenStreetMap tiles are drawn underneath, in the same projection. Showing tiles tells OpenStreetMap which area you are looking at, so it can be switched off. GPS is only used while a trip is being recorded, and positions never leave the phone.
 
 ## Architecture
 
-Everything lives in `app/` (Expo / React Native, TypeScript). The folder name is deliberately short: on Windows the C++ build of some native modules fails when the project path is too long (the `ninja` limit is 260 characters):
+Everything lives in `app/` (Expo / React Native, TypeScript). The folder name is deliberately short: on Windows the C++ build of some native modules fails when the project path is too long (the `ninja` limit is 260 characters).
 
-- `src/ble/` — ELM327 BLE client (characteristic discovery, one command at a time, timeouts)
+- `src/ble/` — ELM327 client, the connection state machine with reconnection, permissions
 - `src/obd/` — PID definitions and response parsers
-- `src/hooks/useObdTelemetry.ts` — polling loop and foreground service
-- `src/recording/TripRecorder.ts` — buffers samples and writes them to SQLite every second
-- `src/db/` — SQLite connection and the schema, created from scratch on first launch (no migrations)
-- `src/data/` — repositories (trips, motorcycles, settings)
-- `src/domain/tripStats.ts` — pure trip statistics, unit tested
+- `src/hooks/` — `useObdTelemetry` (polling, GPS, automatic start and stop, foreground service) and `useTripReplay`
+- `src/recording/` — `TripRecorder` (buffers samples, writes them every second) and the automatic start and stop rules
+- `src/db/`, `src/data/` — SQLite schema (created from scratch, no migrations) and repositories
+- `src/domain/` — pure, unit-tested logic: trip statistics, chart downsampling, route extraction, map projection and tiles, units, CSV, settings
+- `src/screens/`, `src/components/`, `src/navigation/` — the UI
+- `src/theme.ts` — the design tokens (colours, fonts, scale, spacing, radii); no component carries a literal colour or font
+- `plugins/` — Expo config plugins for the foreground service type and release signing
+
+Styles live in a `*.styles.ts` file next to each component, never inline.
 
 ## Prerequisites
 
 - [Node.js](https://nodejs.org/) (18+) and npm
-- Android Studio / Android SDK, to build the development client (`expo-sqlite` and `react-native-ble-plx` are native modules, so Expo Go is not enough)
-- A physical ELM327 Bluetooth OBD-II adapter (developed against the Vgate iCar Pro BLE), to log real telemetry from a motorcycle
+- Android Studio with the Android SDK. Set `ANDROID_HOME` to the SDK and `JAVA_HOME` to **JDK 17 or 21** (the JDK bundled with Android Studio works). A newer JDK such as 26 breaks the Android Gradle Plugin.
+- A physical Android device (the app uses Bluetooth, which Expo Go and emulators do not provide), and an ELM327 BLE adapter (developed against the Vgate iCar Pro BLE)
 
 ## Getting started
 
@@ -37,16 +50,12 @@ npm install
 npm run android   # builds and installs on a USB-connected device
 ```
 
-Bluetooth features require a physical device. Run the tests and the type check with:
+Run the tests and the type check with:
 
 ```bash
 npm test
 npx tsc --noEmit
 ```
-
-## Roadmap
-
-See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) and 2 (automatic adapter connection) are done. Phases 3 (automatic trip recording) and 4 (tabs, trip charts, CSV export, settings, replay mode, release APK) are implemented and waiting for an on-bike test; next is the in-bike dashboard projection.
 
 ## Release APK
 
@@ -65,11 +74,16 @@ APEXLOG_KEY_ALIAS=apexlog
 APEXLOG_KEY_PASSWORD=...
 ```
 
-Create the keystore once with `keytool -genkeypair -v -keystore apexlog-release.keystore -alias apexlog -keyalg RSA -keysize 2048 -validity 10000`, keep it (and its passwords) somewhere safe: without it you cannot publish updates over an installed release build.
+Create the keystore once with `keytool -genkeypair -v -keystore apexlog-release.keystore -alias apexlog -keyalg RSA -keysize 2048 -validity 10000`, and keep it (and its passwords) somewhere safe: without it you cannot publish updates over an installed release build.
+
+## Roadmap
+
+See `ApexLog - Plano de implementação.docx`. The standalone app (phases 1 to 4: local storage, automatic connection, automatic recording, tabs, charts, export, settings) has been tested on the bike. The glass redesign and the GPS route map are built and waiting for an on-bike test. Next is the in-bike dashboard projection (phase 5 onwards).
 
 ## Tech stack
 
 | Layer  | Stack |
 |--------|-------|
-| Mobile | Expo, React Native, TypeScript, react-native-ble-plx, react-native-background-actions, expo-sqlite |
+| Mobile | Expo, React Native, TypeScript, react-native-ble-plx, react-native-background-actions, expo-sqlite, expo-location, expo-blur, react-native-svg |
+| Type   | Manrope (loaded per weight) |
 | Tests  | Jest, babel-preset-expo |
