@@ -97,14 +97,22 @@ export async function deleteTrip(tripId: string): Promise<void> {
  * Fecha as viagens que ficaram em `recording` (app morta a meio): o fim é o instante da última
  * amostra, ou o início se não houver nenhuma. Chamar uma vez no arranque.
  */
-export async function recoverOpenTrips(): Promise<number> {
+export async function recoverOpenTrips(excludeTripId: string | null = null): Promise<number> {
   const db = await getDatabase();
   const open = await db.getAllAsync<{ id: string; startedAt: number; lastT: number | null }>(
     `SELECT t.id, t.startedAt, (SELECT MAX(s.t) FROM samples s WHERE s.tripId = t.id) AS lastT
      FROM trips t WHERE t.status = 'recording'`
   );
+  let recovered = 0;
   for (const trip of open) {
-    await finishTrip(trip.id, trip.lastT ?? trip.startedAt);
+    // A viagem que o motor de gravação ainda tem aberta (o ecrã foi reaberto com a app viva) não se fecha.
+    if (trip.id === excludeTripId) continue;
+    try {
+      await finishTrip(trip.id, trip.lastT ?? trip.startedAt);
+      recovered += 1;
+    } catch (err) {
+      console.log('Não foi possível recuperar a viagem aberta', trip.id, err);
+    }
   }
-  return open.length;
+  return recovered;
 }

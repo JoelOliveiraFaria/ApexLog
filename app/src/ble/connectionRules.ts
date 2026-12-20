@@ -6,11 +6,21 @@ export const ELM_SERVICE_UUIDS = [
 
 const ELM_NAME_PATTERN = /vgate|icar|obd|elm327|vlink|veepeak|viecar|kw902|carista|konnwei/i;
 
-/** Esperas (ms) entre tentativas de ligação: 1 s, 2 s, 5 s, 10 s e depois sempre 10 s. */
+/** Esperas (ms) entre as primeiras tentativas de ligação: 1 s, 2 s, 5 s e 10 s. */
 const BACKOFF_STEPS_MS = [1000, 2000, 5000, 10000];
+/** Depois de muitas falhas seguidas (a mota está desligada ou longe) as tentativas espaçam-se, para poupar bateria. */
+const SLOW_AFTER_ATTEMPTS = 12;
+const SLOWEST_AFTER_ATTEMPTS = 30;
+const SLOW_BACKOFF_MS = 30000;
+const SLOWEST_BACKOFF_MS = 60000;
 
-/** Espera antes da tentativa `attempt` (0 = primeira falha). */
+/**
+ * Espera antes da tentativa `attempt` (0 = primeira falha): 1 s, 2 s, 5 s, 10 s; a partir da 12.ª
+ * falha seguida 30 s, e a partir da 30.ª 60 s.
+ */
 export function nextBackoffMs(attempt: number): number {
+  if (attempt >= SLOWEST_AFTER_ATTEMPTS) return SLOWEST_BACKOFF_MS;
+  if (attempt >= SLOW_AFTER_ATTEMPTS) return SLOW_BACKOFF_MS;
   const index = Math.min(Math.max(attempt, 0), BACKOFF_STEPS_MS.length - 1);
   return BACKOFF_STEPS_MS[index];
 }

@@ -11,6 +11,7 @@ import { MotorcycleSelector } from './src/components/MotorcycleSelector';
 import { Screen } from './src/components/Screen';
 import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
 import { listTrips, recoverOpenTrips } from './src/data/tripRepository';
+import { telemetryEngine } from './src/engine/TelemetryEngine';
 import { useObdTelemetry } from './src/hooks/useObdTelemetry';
 import { useTripReplay } from './src/hooks/useTripReplay';
 import { TabBar, type TabName } from './src/navigation/TabBar';
@@ -21,6 +22,7 @@ import { TripsScreen } from './src/screens/TripsScreen';
 import { SettingsProvider, useSettings } from './src/settings/SettingsContext';
 import { promptIgnoreBatteryOptimizations } from './src/system/batteryOptimization';
 import { ensureLocationPermission } from './src/system/location';
+import { useAppActive } from './src/system/useAppActive';
 import { ThemeProvider, fontSources, useTheme } from './src/theme';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
@@ -72,7 +74,8 @@ function AppContent() {
   useEffect(() => {
     (async () => {
       try {
-        await recoverOpenTrips();
+        // Se o ecrã foi reaberto com a app viva, o motor pode ter uma viagem a gravar: essa não se fecha.
+        await recoverOpenTrips(telemetryEngine.currentTripId);
         setSelectedMotorcycle(await getActiveMotorcycle());
         await refreshTrips();
       } catch (err) {
@@ -116,10 +119,17 @@ function AppContent() {
     [settings.autoRecordEnabled, settings.startSpeedKmh, settings.endBleLostMinutes]
   );
 
-  const telemetry = useObdTelemetry(connection.client, {
+  // O serviço em segundo plano arranca com a app visível e as permissões do Bluetooth já dadas (o
+  // Android 12+ não o deixa arrancar do segundo plano), mesmo antes de haver adaptador.
+  const appActive = useAppActive();
+  const serviceReady =
+    appActive && connection.status !== 'idle' && connection.status !== 'permissionsDenied';
+
+  const telemetry = useObdTelemetry({
     motorcycleId: selectedMotorcycle?.id ?? null,
     autoRecord,
     gpsEnabled: settings.gpsEnabled,
+    serviceReady,
     // Viagens automáticas fecham sozinhas: atualiza a lista quando isso acontece.
     onTripClosed: () => {
       void refreshTrips();
@@ -162,8 +172,8 @@ function AppContent() {
     setIsTogglingRecording(true);
     try {
       if (telemetry.isRecording) {
-        await telemetry.stopTripRecording();
-        alert('Viagem guardada no telemóvel.');
+        const closedTripId = await telemetry.stopTripRecording();
+        if (closedTripId) alert('Viagem guardada no telemóvel.');
       } else {
         await telemetry.startTripRecording(selectedMotorcycle!.id);
       }

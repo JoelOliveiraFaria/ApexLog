@@ -38,7 +38,7 @@ export function SettingsScreen({
     if (value === 'on' && !(await ensureLocationPermission())) {
       Alert.alert(
         'Localização recusada',
-        'Sem a permissão de localização as viagens ficam sem mapa. Podes dá-la nas definições do Android.'
+        'Para as viagens terem mapa, escolhe a localização "precisa" e "Enquanto a app estiver em uso". Podes dá-la nas definições do Android.'
       );
     }
   };

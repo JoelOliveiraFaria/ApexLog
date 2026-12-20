@@ -1,8 +1,15 @@
 import { IgnitionTracker, isLikelyObdAdapter, nextBackoffMs } from '../connectionRules';
 
 describe('nextBackoffMs', () => {
-  it('segue 1 s, 2 s, 5 s, 10 s e fica a 10 s', () => {
-    expect([0, 1, 2, 3, 4, 10, 100].map(nextBackoffMs)).toEqual([1000, 2000, 5000, 10000, 10000, 10000, 10000]);
+  it('segue 1 s, 2 s, 5 s, 10 s e fica a 10 s nas primeiras tentativas', () => {
+    expect([0, 1, 2, 3, 4, 10, 11].map(nextBackoffMs)).toEqual([1000, 2000, 5000, 10000, 10000, 10000, 10000]);
+  });
+
+  it('espaça as tentativas depois de muitas falhas (30 s, depois 60 s)', () => {
+    expect(nextBackoffMs(12)).toBe(30000);
+    expect(nextBackoffMs(29)).toBe(30000);
+    expect(nextBackoffMs(30)).toBe(60000);
+    expect(nextBackoffMs(500)).toBe(60000);
   });
 
   it('trata valores negativos como a primeira tentativa', () => {
