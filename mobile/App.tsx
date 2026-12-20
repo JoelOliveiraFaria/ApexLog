@@ -1,63 +1,54 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { Text, View, TouchableOpacity, FlatList, ActivityIndicator, ScrollView } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, BackHandler, Text, View } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
-import { useConnection, type UseConnectionResult } from './src/ble/useConnection';
-import { useObdTelemetry } from './src/hooks/useObdTelemetry';
+import { useConnection } from './src/ble/useConnection';
 import { MotorcycleSelector } from './src/components/MotorcycleSelector';
+import { Screen } from './src/components/Screen';
 import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
 import { listTrips, recoverOpenTrips } from './src/data/tripRepository';
+import { useObdTelemetry } from './src/hooks/useObdTelemetry';
+import { useTripReplay } from './src/hooks/useTripReplay';
+import { TabBar, type TabName } from './src/navigation/TabBar';
+import { LiveScreen } from './src/screens/LiveScreen';
+import { SettingsScreen } from './src/screens/SettingsScreen';
+import { TripDetailScreen } from './src/screens/TripDetailScreen';
+import { TripsScreen } from './src/screens/TripsScreen';
+import { SettingsProvider, useSettings } from './src/settings/SettingsContext';
 import { promptIgnoreBatteryOptimizations } from './src/system/batteryOptimization';
+import { ThemeProvider, useTheme } from './src/theme';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
-import { ThemeProvider, useTheme } from './src/theme';
 import { createStyles } from './App.styles';
 
-function formatTripLine(trip: Trip): string {
-  const date = new Date(trip.startedAt).toLocaleString('pt-PT', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  const minutes = trip.endedAt ? Math.round((trip.endedAt - trip.startedAt) / 60000) : 0;
-  return `${date} · ${minutes} min · ${trip.distanceKm.toFixed(1)} km · máx ${trip.maxSpeedKmh ?? '--'} km/h`;
-}
-
-/** Texto do estado da ligação ao adaptador, para o ecrã de espera e para o aviso durante a gravação. */
-function describeConnection(connection: UseConnectionResult): string {
-  const target = connection.adapterName ?? 'adaptador';
-  switch (connection.status) {
-    case 'connecting':
-      return `A ligar a ${target}...`;
-    case 'initializing':
-      return 'A inicializar o protocolo ELM327...';
-    case 'lost':
-      return `Ligação perdida. A tentar reconectar${connection.attempt > 0 ? ` (tentativa ${connection.attempt})` : ''}...`;
-    case 'ready':
-      return `Ligado a ${target}`;
-    default:
-      return 'A preparar o Bluetooth...';
-  }
-}
+const TRIPS_LIST_LIMIT = 100;
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AppContent />
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <SettingsProvider>
+          <AppContent />
+        </SettingsProvider>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 
 function AppContent() {
   const { colors } = useTheme();
+  const { settings } = useSettings();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
   const [isDbReady, setIsDbReady] = useState(false);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [isTogglingRecording, setIsTogglingRecording] = useState(false);
   const [selectedMotorcycle, setSelectedMotorcycle] = useState<Motorcycle | null>(null);
+  const [tab, setTab] = useState<TabName>('live');
+  const [openTripId, setOpenTripId] = useState<string | null>(null);
 
   const refreshTrips = async () => {
-    setTrips(await listTrips(10));
+    setTrips(await listTrips(TRIPS_LIST_LIMIT));
   };
 
   // Arranque: abre a BD (cria o esquema), fecha viagens que ficaram abertas (app morta a meio)
@@ -86,21 +77,29 @@ function AppContent() {
   // reconexão e scan só na primeira vez.
   const connection = useConnection(isDbReady);
 
-  const {
-    latestSample,
-    isRecording,
-    pointsRecorded,
-    lastError,
-    ignitionOff,
-    startTripRecording,
-    stopTripRecording,
-  } = useObdTelemetry(connection.client, {
+  const autoRecord = useMemo(
+    () => ({
+      enabled: settings.autoRecordEnabled,
+      config: {
+        startSpeedKmh: settings.startSpeedKmh,
+        startHoldMs: 3000,
+        endBleLostMs: settings.endBleLostMinutes * 60 * 1000,
+        ignitionOffStopMs: 10 * 1000,
+      },
+    }),
+    [settings.autoRecordEnabled, settings.startSpeedKmh, settings.endBleLostMinutes]
+  );
+
+  const telemetry = useObdTelemetry(connection.client, {
     motorcycleId: selectedMotorcycle?.id ?? null,
+    autoRecord,
     // Viagens automáticas fecham sozinhas: atualiza a lista quando isso acontece.
     onTripClosed: () => {
       void refreshTrips();
     },
   });
+
+  const replay = useTripReplay();
 
   // Na primeira vez que o adaptador fica pronto, pede (uma só vez) para a app não ser limitada em
   // segundo plano, senão o Android pode matá-la com o ecrã bloqueado e a viagem fica com buracos.
@@ -110,21 +109,36 @@ function AppContent() {
     }
   }, [connection.status]);
 
+  // Botão "voltar" do Android: fecha o detalhe da viagem, depois volta ao separador "Ao vivo", e só então sai.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (openTripId) {
+        setOpenTripId(null);
+        return true;
+      }
+      if (tab !== 'live') {
+        setTab('live');
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [openTripId, tab]);
+
   const handleToggleRecording = async () => {
     if (isTogglingRecording) return;
-    if (!isRecording && !selectedMotorcycle) {
+    if (!telemetry.isRecording && !selectedMotorcycle) {
       alert('Escolhe primeiro qual mota estás a usar.');
       return;
     }
 
     setIsTogglingRecording(true);
     try {
-      if (isRecording) {
-        await stopTripRecording();
-        await refreshTrips();
+      if (telemetry.isRecording) {
+        await telemetry.stopTripRecording();
         alert('Viagem guardada no telemóvel.');
       } else {
-        await startTripRecording(selectedMotorcycle!.id);
+        await telemetry.startTripRecording(selectedMotorcycle!.id);
       }
     } catch (err) {
       console.log('Erro ao alternar gravação:', err);
@@ -134,219 +148,86 @@ function AppContent() {
     }
   };
 
-  // Ecrã 0: nada a mostrar enquanto a base de dados abre e recupera viagens abertas
   if (!isDbReady) {
     return (
-      <View style={styles.container}>
+      <View style={styles.loading}>
         <ActivityIndicator color={colors.accent} />
       </View>
     );
   }
 
-  // Ecrã 1: escolher (ou criar) a mota antes de sequer ligar ao OBD2
+  // Primeira utilização (ou mota apagada): escolher a mota antes de qualquer outro ecrã.
   if (!selectedMotorcycle) {
     return (
-      <View style={styles.container}>
+      <View style={styles.root}>
         <StatusBar style={colors.statusBarStyle} />
-
-        <View style={styles.header}>
-          <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>MOBILE</Text></Text>
-          <Text style={styles.description}>Escolhe a mota que vais usar nesta viagem</Text>
-        </View>
-
-        <MotorcycleSelector selectedId={null} onSelect={handleSelectMotorcycle} />
+        <Screen>
+          <View style={styles.header}>
+            <Text style={styles.title}>
+              APEXLOG <Text style={styles.subtitle}>MOBILE</Text>
+            </Text>
+            <Text style={styles.description}>Escolhe a mota que vais usar</Text>
+          </View>
+          <MotorcycleSelector selectedId={null} onSelect={handleSelectMotorcycle} />
+        </Screen>
       </View>
     );
   }
 
   const motorcycleLabel = selectedMotorcycle.nickname || `${selectedMotorcycle.make} ${selectedMotorcycle.model}`;
 
-  // Ecrã de Telemetria. Fica visível também se a ligação cair a meio de uma gravação, para
-  // se poder finalizar a viagem e ver que o adaptador está a reconectar.
-  if ((connection.status === 'ready' && connection.client) || isRecording) {
-    return (
-      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
-        <StatusBar style={colors.statusBarStyle} />
-
-        <View style={styles.header}>
-          <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>TELEMETRIA</Text></Text>
-          <Text style={styles.description}>{describeConnection(connection)}</Text>
-        </View>
-
-        {connection.status !== 'ready' && (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{describeConnection(connection)}</Text>
-          </View>
-        )}
-
-        {connection.status === 'ready' && ignitionOff && (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>
-              A mota não responde (ignição desligada?). A ler de 5 em 5 segundos até voltar.
-            </Text>
-          </View>
-        )}
-
-        <View style={styles.statusBox}>
-          <Text style={styles.statusLabel}>Estado da Gravação:</Text>
-          <Text style={[styles.statusValue, isRecording ? styles.textGreen : styles.textOrange]}>
-            {isRecording ? `A GRAVAR → ${pointsRecorded} pontos` : 'À ESPERA (começa sozinha ao arrancar)'}
-          </Text>
-        </View>
-
-        {lastError && (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{lastError}</Text>
-          </View>
-        )}
-
-        <View style={styles.gaugeGrid}>
-          <View style={styles.gaugeCard}>
-            <Text style={styles.gaugeLabel}>RPM</Text>
-            <Text style={styles.gaugeValue}>{latestSample?.rpm ?? '--'}</Text>
-          </View>
-          <View style={styles.gaugeCard}>
-            <Text style={styles.gaugeLabel}>Velocidade</Text>
-            <Text style={styles.gaugeValue}>{latestSample?.speedKmh ?? '--'} <Text style={styles.gaugeUnit}>km/h</Text></Text>
-          </View>
-          <View style={styles.gaugeCard}>
-            <Text style={styles.gaugeLabel}>Acelerador</Text>
-            <Text style={styles.gaugeValue}>{latestSample?.throttlePct ?? '--'} <Text style={styles.gaugeUnit}>%</Text></Text>
-          </View>
-          <View style={styles.gaugeCard}>
-            <Text style={styles.gaugeLabel}>Temp. Motor</Text>
-            <Text style={styles.gaugeValue}>{latestSample?.engineTempC ?? '--'} <Text style={styles.gaugeUnit}>ºC</Text></Text>
-          </View>
-        </View>
-
-        <View style={styles.statusBox}>
-          <Text style={styles.statusLabel}>Mota utilizada:</Text>
-          <Text style={styles.statusValue}>{motorcycleLabel}</Text>
-        </View>
-
-        <TouchableOpacity
-          style={[styles.button, isRecording && styles.buttonStop, isTogglingRecording && styles.buttonDisabled]}
-          onPress={handleToggleRecording}
-          disabled={isTogglingRecording}
-        >
-          <Text style={styles.buttonText}>{isRecording ? 'Finalizar Viagem' : 'Iniciar Gravação'}</Text>
-        </TouchableOpacity>
-
-        {/* Não se esquece o adaptador a meio de uma gravação: finaliza a viagem primeiro. */}
-        {!isRecording && (
-          <TouchableOpacity style={styles.linkButton} onPress={connection.forgetAdapter}>
-            <Text style={styles.linkButtonText}>Esquecer adaptador</Text>
-          </TouchableOpacity>
-        )}
-      </ScrollView>
+  let content: React.ReactNode;
+  if (openTripId) {
+    content = (
+      <TripDetailScreen
+        tripId={openTripId}
+        onBack={() => setOpenTripId(null)}
+        onDeleted={() => {
+          setOpenTripId(null);
+          void refreshTrips();
+        }}
+        onReplay={(samples) => {
+          replay.start(samples);
+          setOpenTripId(null);
+          setTab('live');
+        }}
+      />
+    );
+  } else if (tab === 'trips') {
+    content = <TripsScreen trips={trips} onOpen={setOpenTripId} />;
+  } else if (tab === 'settings') {
+    content = (
+      <SettingsScreen
+        selectedMotorcycle={selectedMotorcycle}
+        onSelectMotorcycle={handleSelectMotorcycle}
+        connection={connection}
+        isRecording={telemetry.isRecording}
+      />
+    );
+  } else {
+    content = (
+      <LiveScreen
+        connection={connection}
+        telemetry={telemetry}
+        replay={replay}
+        motorcycleLabel={motorcycleLabel}
+        isToggling={isTogglingRecording}
+        onToggleRecording={handleToggleRecording}
+      />
     );
   }
 
-  // Ecrã de ligação: mostra o estado do Bluetooth/adaptador e, só na primeira vez, a lista para escolher.
   return (
-    <View style={styles.container}>
+    <View style={styles.root}>
       <StatusBar style={colors.statusBarStyle} />
-
-      <View style={styles.header}>
-        <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>MOBILE</Text></Text>
-        <Text style={styles.description}>Unidade de Aquisição de Telemetria OBD2</Text>
-      </View>
-
-      <View style={styles.statusBox}>
-        <Text style={styles.statusLabel}>Mota selecionada:</Text>
-        <Text style={styles.statusValue}>{motorcycleLabel}</Text>
-      </View>
-      <TouchableOpacity onPress={() => setSelectedMotorcycle(null)} style={styles.linkButton}>
-        <Text style={styles.linkButtonText}>Trocar mota</Text>
-      </TouchableOpacity>
-
-      {connection.status === 'permissionsDenied' && (
-        <>
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>
-              Faltam as permissões de Bluetooth. Sem elas a app não consegue ligar ao adaptador.
-            </Text>
-          </View>
-          <TouchableOpacity style={styles.button} onPress={connection.retryPermissions}>
-            <Text style={styles.buttonText}>Dar permissões</Text>
-          </TouchableOpacity>
-        </>
-      )}
-
-      {connection.status === 'bluetoothOff' && (
-        <>
-          <View style={styles.statusBox}>
-            <Text style={styles.statusLabel}>Bluetooth</Text>
-            <Text style={styles.statusValue}>DESLIGADO</Text>
-          </View>
-          <TouchableOpacity style={styles.button} onPress={connection.enableBluetooth}>
-            <Text style={styles.buttonText}>Ligar Bluetooth</Text>
-          </TouchableOpacity>
-        </>
-      )}
-
-      {connection.status === 'scanning' && (
-        <>
-          <Text style={styles.sectionTitle}>Escolhe o teu adaptador OBD2 (só da primeira vez):</Text>
-          <FlatList
-            data={connection.adapters}
-            keyExtractor={(item) => item.id}
-            renderItem={({ item }) => (
-              <TouchableOpacity style={styles.deviceCard} onPress={() => connection.selectAdapter(item.id)}>
-                <View>
-                  <Text style={styles.deviceName}>{item.name}</Text>
-                  <Text style={styles.deviceMac}>{item.id}</Text>
-                </View>
-                <Text style={styles.connectLink}>Ligar →</Text>
-              </TouchableOpacity>
-            )}
-            ListEmptyComponent={
-              <View>
-                <ActivityIndicator color={colors.accent} />
-                <Text style={styles.emptyText}>
-                  A procurar o adaptador. Liga a mota (ou a ignição) para ele ligar.
-                </Text>
-              </View>
-            }
-          />
-          {connection.error && <Text style={styles.errorText}>{connection.error}</Text>}
-        </>
-      )}
-
-      {(connection.status === 'idle' ||
-        connection.status === 'connecting' ||
-        connection.status === 'initializing' ||
-        connection.status === 'lost') && (
-        <>
-          <View style={styles.statusBox}>
-            <Text style={styles.statusLabel}>Estado do adaptador</Text>
-            <Text style={styles.statusValue}>{describeConnection(connection)}</Text>
-          </View>
-
-          {connection.error && connection.status === 'lost' && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{connection.error}</Text>
-            </View>
-          )}
-
-          {trips.length > 0 && (
-            <View style={styles.statusBox}>
-              <Text style={styles.statusLabel}>Últimas viagens</Text>
-              {trips.slice(0, 3).map((trip) => (
-                <Text key={trip.id} style={styles.tripText}>
-                  {formatTripLine(trip)}
-                </Text>
-              ))}
-            </View>
-          )}
-
-          {connection.hasSavedAdapter && (
-            <TouchableOpacity style={styles.linkButton} onPress={connection.forgetAdapter}>
-              <Text style={styles.linkButtonText}>Esquecer adaptador e escolher outro</Text>
-            </TouchableOpacity>
-          )}
-        </>
-      )}
+      <View style={styles.content}>{content}</View>
+      <TabBar
+        current={tab}
+        onChange={(next) => {
+          setOpenTripId(null);
+          setTab(next);
+        }}
+      />
     </View>
   );
 }

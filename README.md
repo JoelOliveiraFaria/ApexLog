@@ -46,7 +46,26 @@ npx tsc --noEmit
 
 ## Roadmap
 
-See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) and 2 (automatic adapter connection) are done. Phase 3 (automatic trip recording) is implemented and waiting for an on-bike test; next are the final screens and release APK, and then the in-bike dashboard projection.
+See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) and 2 (automatic adapter connection) are done. Phases 3 (automatic trip recording) and 4 (tabs, trip charts, CSV export, settings, replay mode, release APK) are implemented and waiting for an on-bike test; next is the in-bike dashboard projection.
+
+## Release APK
+
+```bash
+cd mobile
+npx expo prebuild --clean --platform android
+npx expo run:android --variant release    # or: cd android && ./gradlew app:assembleRelease
+```
+
+The APK is written to `mobile/android/app/build/outputs/apk/release/app-release.apk`. It is signed with your own keystore when these Gradle properties are set in `~/.gradle/gradle.properties` (outside the repository), and with the debug key otherwise:
+
+```properties
+APEXLOG_KEYSTORE_PATH=C:/path/to/apexlog-release.keystore
+APEXLOG_KEYSTORE_PASSWORD=...
+APEXLOG_KEY_ALIAS=apexlog
+APEXLOG_KEY_PASSWORD=...
+```
+
+Create the keystore once with `keytool -genkeypair -v -keystore apexlog-release.keystore -alias apexlog -keyalg RSA -keysize 2048 -validity 10000`, keep it (and its passwords) somewhere safe: without it you cannot publish updates over an installed release build.
 
 ## Tech stack
 

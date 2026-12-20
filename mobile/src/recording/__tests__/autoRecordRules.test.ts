@@ -97,6 +97,31 @@ describe('AutoRecordTracker: depois de acabar', () => {
   });
 });
 
+describe('AutoRecordTracker: limiares configuráveis', () => {
+  it('usa a velocidade de arranque e o tempo de ligação perdida das definições', () => {
+    const tracker = new AutoRecordTracker({
+      startSpeedKmh: 15,
+      startHoldMs: 3000,
+      endBleLostMs: 60_000,
+      ignitionOffStopMs: 10_000,
+    });
+    tracker.tick(input({ now: 0, speedKmh: 10 }));
+    expect(tracker.tick(input({ now: 5000, speedKmh: 10 }))).toBe('none'); // abaixo dos 15 km/h
+    tracker.tick(input({ now: 6000, speedKmh: 20 }));
+    expect(tracker.tick(input({ now: 9000, speedKmh: 20 }))).toBe('start');
+
+    tracker.tick(input({ now: 0, connectionReady: false, recording: true }));
+    expect(tracker.tick(input({ now: 60_000, connectionReady: false, recording: true }))).toBe('stop');
+  });
+
+  it('setConfig muda os limiares em andamento', () => {
+    const tracker = new AutoRecordTracker();
+    tracker.setConfig({ startSpeedKmh: 30, startHoldMs: 3000, endBleLostMs: 180_000, ignitionOffStopMs: 10_000 });
+    tracker.tick(input({ now: 0, speedKmh: 20 }));
+    expect(tracker.tick(input({ now: 4000, speedKmh: 20 }))).toBe('none');
+  });
+});
+
 describe('isTripTooShort', () => {
   it('descarta menos de 1 min ou menos de 200 m', () => {
     expect(isTripTooShort(59_000, 5)).toBe(true);

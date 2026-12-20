@@ -10,7 +10,12 @@ import {
   parseThrottlePosition,
   parseVehicleSpeed,
 } from '../obd/pidParser';
-import { AutoRecordTracker, isTripTooShort } from '../recording/autoRecordRules';
+import {
+  AutoRecordTracker,
+  DEFAULT_AUTO_CONFIG,
+  isTripTooShort,
+  type AutoRecordConfig,
+} from '../recording/autoRecordRules';
 import { TripRecorder } from '../recording/TripRecorder';
 import type { TelemetrySample } from '../types/telemetry';
 
@@ -57,13 +62,17 @@ export interface TripClosedInfo {
 export interface UseObdTelemetryOptions {
   /** Mota ativa; sem ela a gravação automática não arranca. */
   motorcycleId: string | null;
+  /** Gravação automática ligada e respetivos limiares (vêm das Definições). */
+  autoRecord?: { enabled: boolean; config: AutoRecordConfig };
   /** Chamado sempre que uma viagem fecha (manual ou automática), para a UI atualizar a lista. */
   onTripClosed?: (info: TripClosedInfo) => void;
 }
 
-interface UseObdTelemetryResult {
+export interface UseObdTelemetryResult {
   latestSample: TelemetrySample | null;
   isRecording: boolean;
+  /** Instante de início da viagem em curso (para o cronómetro); null quando não está a gravar. */
+  recordingStartedAt: number | null;
   pointsRecorded: number;
   lastError: string | null;
   /** True quando a ECU deixou de responder a vários ciclos seguidos (mota desligada). */
@@ -91,6 +100,7 @@ export function useObdTelemetry(
 ): UseObdTelemetryResult {
   const [latestSample, setLatestSample] = useState<TelemetrySample | null>(null);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(null);
   const [pointsRecorded, setPointsRecorded] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
   const [ignitionOff, setIgnitionOff] = useState(false);
@@ -114,8 +124,12 @@ export function useObdTelemetry(
     recorderRef.current = new TripRecorder((message) => setLastError(message));
   }
 
+  const autoEnabledRef = useRef(true);
+
   motorcycleIdRef.current = options.motorcycleId;
   onTripClosedRef.current = options.onTripClosed;
+  autoEnabledRef.current = options.autoRecord?.enabled ?? true;
+  autoTrackerRef.current.setConfig(options.autoRecord?.config ?? DEFAULT_AUTO_CONFIG);
 
   // Novo cliente (ligação inicial ou reconexão): recomeça sem o estado "mota desligada".
   useEffect(() => {
@@ -146,6 +160,7 @@ export function useObdTelemetry(
 
       autoStartedRef.current = auto;
       setPointsRecorded(0);
+      setRecordingStartedAt(Date.now());
       setIsRecording(true);
       setNotification(true);
     },
@@ -164,6 +179,7 @@ export function useObdTelemetry(
       autoStartedRef.current = false;
       autoTrackerRef.current.markStopped();
       setIsRecording(false);
+      setRecordingStartedAt(null);
       setNotification(false);
 
       // Só as viagens automáticas se descartam: um arranque falso não deve encher a lista,
@@ -198,6 +214,8 @@ export function useObdTelemetry(
       recording: recorder.isRecording,
     });
     if (decision === 'none' || transitionRef.current) return;
+    // Com a gravação automática desligada nas Definições só se grava à mão.
+    if (decision === 'start' && !autoEnabledRef.current) return;
 
     transitionRef.current = true;
     if (decision === 'start') {
@@ -328,6 +346,7 @@ export function useObdTelemetry(
   return {
     latestSample,
     isRecording,
+    recordingStartedAt,
     pointsRecorded,
     lastError,
     ignitionOff,
