@@ -3,10 +3,12 @@ import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import { Button } from '../components/Button';
 import { Glass } from '../components/Glass';
 import { LineChart } from '../components/LineChart';
+import { RouteMap } from '../components/RouteMap';
 import { Screen } from '../components/Screen';
 import { deleteTrip, getSamples, getTrip } from '../data/tripRepository';
 import { downsample } from '../domain/downsample';
 import { formatDateTime, formatDuration } from '../domain/format';
+import { extractRoute, simplifyRoute } from '../domain/route';
 import {
   convertSpeed,
   convertTemperature,
@@ -86,6 +88,9 @@ export function TripDetailScreen({ tripId, onBack, onDeleted, onReplay }: TripDe
     }),
     [samples, units]
   );
+
+  // O percurso vem das posições GPS das amostras, reduzido para o desenho (500 pontos chegam).
+  const route = useMemo(() => simplifyRoute(extractRoute(samples), 500), [samples]);
 
   const handleExport = async () => {
     if (!trip || exporting) return;
@@ -191,6 +196,13 @@ export function TripDetailScreen({ tripId, onBack, onDeleted, onReplay }: TripDe
               </View>
             </View>
           </Glass>
+
+          <View style={styles.mapWrap}>
+            <Glass variant="tile">
+              <Text style={styles.sectionTitle}>Percurso</Text>
+              <RouteMap points={route} showTiles={settings.showMapTiles} />
+            </Glass>
+          </View>
 
           <View style={styles.charts}>
             <LineChart title="Velocidade" unit={speedUnit(units)} points={charts.speed} tone="accent" />

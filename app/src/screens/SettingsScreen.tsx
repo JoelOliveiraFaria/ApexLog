@@ -11,6 +11,7 @@ import { Stepper } from '../components/Stepper';
 import { END_BLE_LOST_RANGE, START_SPEED_RANGE } from '../domain/appSettings';
 import type { UnitSystem } from '../domain/units';
 import { useSettings } from '../settings/SettingsContext';
+import { ensureLocationPermission } from '../system/location';
 import { useTheme, type ThemeName } from '../theme';
 import type { Motorcycle } from '../types/motorcycle';
 import { createStyles } from './SettingsScreen.styles';
@@ -31,6 +32,16 @@ export function SettingsScreen({
   const { colors, theme, setTheme } = useTheme();
   const { settings, update } = useSettings();
   const styles = useMemo(() => createStyles(colors), [colors]);
+
+  const handleGpsChange = async (value: 'on' | 'off') => {
+    update('gpsEnabled', value === 'on');
+    if (value === 'on' && !(await ensureLocationPermission())) {
+      Alert.alert(
+        'Localização recusada',
+        'Sem a permissão de localização as viagens ficam sem mapa. Podes dá-la nas definições do Android.'
+      );
+    }
+  };
 
   const handleForgetAdapter = () => {
     Alert.alert(
@@ -118,6 +129,37 @@ export function SettingsScreen({
           />
           <Text style={styles.hint}>
             Viagens automáticas com menos de 1 min ou 200 m são descartadas. O botão manual funciona sempre.
+          </Text>
+        </Glass>
+      </View>
+
+      <View style={styles.group}>
+        <Glass>
+          <Text style={styles.groupTitle}>Mapa e GPS</Text>
+          <View style={styles.field}>
+            <Choice<'on' | 'off'>
+              accessibilityLabel="Gravar o GPS"
+              value={settings.gpsEnabled ? 'on' : 'off'}
+              onChange={handleGpsChange}
+              options={[
+                { value: 'on', label: 'GPS ligado' },
+                { value: 'off', label: 'GPS desligado' },
+              ]}
+            />
+          </View>
+          <Choice<'tiles' | 'route'>
+            accessibilityLabel="Mapa"
+            value={settings.showMapTiles ? 'tiles' : 'route'}
+            onChange={(value) => update('showMapTiles', value === 'tiles')}
+            options={[
+              { value: 'tiles', label: 'Ruas e percurso' },
+              { value: 'route', label: 'Só o percurso' },
+            ]}
+          />
+          <Text style={styles.hint}>
+            O GPS guarda a posição só neste telemóvel. As ruas vêm do OpenStreetMap e precisam de internet; ao
+            mostrá-las, o OpenStreetMap vê a zona da viagem que estás a abrir. Se o GPS foi ligado agora, reinicia
+            a app para ele funcionar com o ecrã bloqueado.
           </Text>
         </Glass>
       </View>

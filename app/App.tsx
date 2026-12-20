@@ -20,6 +20,7 @@ import { TripDetailScreen } from './src/screens/TripDetailScreen';
 import { TripsScreen } from './src/screens/TripsScreen';
 import { SettingsProvider, useSettings } from './src/settings/SettingsContext';
 import { promptIgnoreBatteryOptimizations } from './src/system/batteryOptimization';
+import { ensureLocationPermission } from './src/system/location';
 import { ThemeProvider, fontSources, useTheme } from './src/theme';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
@@ -50,7 +51,7 @@ export default function App() {
 
 function AppContent() {
   const { colors } = useTheme();
-  const { settings } = useSettings();
+  const { settings, loaded: settingsLoaded } = useSettings();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   const [isDbReady, setIsDbReady] = useState(false);
@@ -60,6 +61,7 @@ function AppContent() {
   const [tab, setTab] = useState<TabName>('live');
   const [openTripId, setOpenTripId] = useState<string | null>(null);
   const blurTargetRef = useRef<View>(null);
+  const [locationAsked, setLocationAsked] = useState(false);
 
   const refreshTrips = async () => {
     setTrips(await listTrips(TRIPS_LIST_LIMIT));
@@ -89,7 +91,17 @@ function AppContent() {
 
   // Liga sozinho ao adaptador (guardado) assim que a BD está pronta: permissões, Bluetooth,
   // reconexão e scan só na primeira vez.
-  const connection = useConnection(isDbReady);
+  // A localização pede-se antes de ligar ao adaptador: o serviço em segundo plano só pode declarar o
+  // tipo "localização" (e o GPS funcionar com o ecrã bloqueado) se a permissão já existir quando arranca.
+  useEffect(() => {
+    if (!isDbReady || !settingsLoaded || locationAsked) return;
+    (async () => {
+      if (settings.gpsEnabled) await ensureLocationPermission().catch(() => false);
+      setLocationAsked(true);
+    })();
+  }, [isDbReady, settingsLoaded, locationAsked, settings.gpsEnabled]);
+
+  const connection = useConnection(isDbReady && locationAsked);
 
   const autoRecord = useMemo(
     () => ({
@@ -107,6 +119,7 @@ function AppContent() {
   const telemetry = useObdTelemetry(connection.client, {
     motorcycleId: selectedMotorcycle?.id ?? null,
     autoRecord,
+    gpsEnabled: settings.gpsEnabled,
     // Viagens automáticas fecham sozinhas: atualiza a lista quando isso acontece.
     onTripClosed: () => {
       void refreshTrips();

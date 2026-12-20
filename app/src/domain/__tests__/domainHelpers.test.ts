@@ -97,7 +97,23 @@ describe('appSettings', () => {
   it('lê valores válidos e limita os que saem do intervalo', () => {
     expect(
       parseSettings({ autoRecordEnabled: '0', startSpeedKmh: '12', endBleLostMinutes: '99', units: 'imperial' })
-    ).toEqual({ autoRecordEnabled: false, startSpeedKmh: 12, endBleLostMinutes: 15, units: 'imperial' });
+    ).toEqual({
+      autoRecordEnabled: false,
+      startSpeedKmh: 12,
+      endBleLostMinutes: 15,
+      units: 'imperial',
+      gpsEnabled: true,
+      showMapTiles: true,
+    });
+  });
+
+  it('lê os interruptores do GPS e do mapa com ruas', () => {
+    expect(parseSettings({ gpsEnabled: '0', showMapTiles: '0' })).toMatchObject({
+      gpsEnabled: false,
+      showMapTiles: false,
+    });
+    expect(serializeSetting('gpsEnabled', false)).toBe('0');
+    expect(serializeSetting('showMapTiles', true)).toBe('1');
   });
 
   it('lixo em texto cai no padrão', () => {

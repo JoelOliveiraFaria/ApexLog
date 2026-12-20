@@ -61,6 +61,15 @@ export const createStyles = (colors: ColorPalette) =>
       fontSize: size.small,
       color: colors.muted,
     },
+    mapWrap: {
+      marginTop: space.md,
+    },
+    sectionTitle: {
+      fontFamily: fonts.bold,
+      fontSize: size.small,
+      color: colors.inkSoft,
+      marginBottom: space.sm,
+    },
     charts: {
       marginTop: space.md,
     },

@@ -94,6 +94,9 @@ const smokedGlass: ColorPalette = {
   statusBarStyle: 'light',
 };
 
+/** Cor de realce da notificação do serviço em segundo plano (o Android pinta o ícone com ela). */
+export const notificationColor = lightGlass.accent;
+
 /** Manrope nos quatro pesos do sistema. */
 export const fonts = {
   regular: 'Manrope_400Regular',

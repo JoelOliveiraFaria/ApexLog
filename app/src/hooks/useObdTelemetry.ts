@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import BackgroundService from 'react-native-background-actions';
+import * as Location from 'expo-location';
 import { Elm327Client } from '../ble/Elm327Client';
 import { IgnitionTracker } from '../ble/connectionRules';
 import { deleteTrip, getTrip } from '../data/tripRepository';
@@ -17,6 +18,8 @@ import {
   type AutoRecordConfig,
 } from '../recording/autoRecordRules';
 import { TripRecorder } from '../recording/TripRecorder';
+import { hasLocationPermission } from '../system/location';
+import { notificationColor } from '../theme';
 import type { TelemetrySample } from '../types/telemetry';
 
 const POLL_INTERVAL_MS = 150;
@@ -26,6 +29,10 @@ const IGNITION_OFF_POLL_MS = 5000;
 const TEMP_INTERVAL_MS = 2000;
 /** Uma velocidade mais velha que isto já não serve para decidir se a mota anda. */
 const SPEED_STALE_MS = 2500;
+/** Uma posição GPS mais velha que isto não é juntada às leituras. */
+const GPS_STALE_MS = 5000;
+/** Posições com erro estimado acima disto (em metros) são ignoradas: desenhariam o percurso aos saltos. */
+const GPS_MAX_ACCURACY_M = 50;
 
 const NOTIFICATION_IDLE = 'Ligado à mota. A viagem começa sozinha quando arrancares.';
 const NOTIFICATION_RECORDING = 'A gravar viagem...';
@@ -37,15 +44,20 @@ const NOTIFICATION_RECORDING = 'A gravar viagem...';
  * quando o ecrã bloqueia ou a app vai para segundo plano. O Android 12+ não deixa arrancar um
  * serviço em primeiro plano a partir do segundo plano, por isso arranca com a app aberta e fica.
  */
-const SERVICE_OPTIONS = {
-  taskName: 'ApexLogTelemetry',
-  taskTitle: 'ApexLog',
-  taskDesc: NOTIFICATION_IDLE,
-  taskIcon: { name: 'ic_launcher', type: 'mipmap' },
-  color: '#10b981',
-  foregroundServiceType: ['connectedDevice' as const],
-  parameters: {},
-};
+function serviceOptions(withLocation: boolean) {
+  return {
+    taskName: 'ApexLogTelemetry',
+    taskTitle: 'ApexLog',
+    taskDesc: NOTIFICATION_IDLE,
+    taskIcon: { name: 'ic_launcher', type: 'mipmap' },
+    color: notificationColor,
+    // O tipo "localização" só se pede com a permissão concedida: sem ela o Android recusa o serviço.
+    foregroundServiceType: withLocation
+      ? (['connectedDevice', 'location'] as ('connectedDevice' | 'location')[])
+      : (['connectedDevice'] as ('connectedDevice' | 'location')[]),
+    parameters: {},
+  };
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -64,6 +76,8 @@ export interface UseObdTelemetryOptions {
   motorcycleId: string | null;
   /** Gravação automática ligada e respetivos limiares (vêm das Definições). */
   autoRecord?: { enabled: boolean; config: AutoRecordConfig };
+  /** Gravar a posição GPS em cada viagem (para o mapa do percurso). */
+  gpsEnabled?: boolean;
   /** Chamado sempre que uma viagem fecha (manual ou automática), para a UI atualizar a lista. */
   onTripClosed?: (info: TripClosedInfo) => void;
 }
@@ -125,10 +139,14 @@ export function useObdTelemetry(
   }
 
   const autoEnabledRef = useRef(true);
+  const gpsEnabledRef = useRef(true);
+  const positionRef = useRef<{ lat: number; lon: number; t: number } | null>(null);
+  const gpsSubscriptionRef = useRef<Location.LocationSubscription | null>(null);
 
   motorcycleIdRef.current = options.motorcycleId;
   onTripClosedRef.current = options.onTripClosed;
   autoEnabledRef.current = options.autoRecord?.enabled ?? true;
+  gpsEnabledRef.current = options.gpsEnabled ?? true;
   autoTrackerRef.current.setConfig(options.autoRecord?.config ?? DEFAULT_AUTO_CONFIG);
 
   // Novo cliente (ligação inicial ou reconexão): recomeça sem o estado "mota desligada".
@@ -152,6 +170,31 @@ export function useObdTelemetry(
     }).catch(() => {});
   }, []);
 
+  /** Liga o GPS durante a viagem (se estiver ativo nas definições e a permissão concedida). */
+  const startGps = useCallback(async () => {
+    if (gpsSubscriptionRef.current || !gpsEnabledRef.current) return;
+    if (!(await hasLocationPermission())) return;
+
+    try {
+      gpsSubscriptionRef.current = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.High, timeInterval: 1000, distanceInterval: 3 },
+        (location) => {
+          const { latitude, longitude, accuracy } = location.coords;
+          if (accuracy !== null && accuracy > GPS_MAX_ACCURACY_M) return;
+          positionRef.current = { lat: latitude, lon: longitude, t: Date.now() };
+        }
+      );
+    } catch (err) {
+      setLastError(err instanceof Error ? `GPS indisponível: ${err.message}` : 'GPS indisponível.');
+    }
+  }, []);
+
+  const stopGps = useCallback(() => {
+    gpsSubscriptionRef.current?.remove();
+    gpsSubscriptionRef.current = null;
+    positionRef.current = null;
+  }, []);
+
   const startRecording = useCallback(
     async (motorcycleId: string, auto: boolean) => {
       const recorder = recorderRef.current!;
@@ -163,8 +206,9 @@ export function useObdTelemetry(
       setRecordingStartedAt(Date.now());
       setIsRecording(true);
       setNotification(true);
+      void startGps();
     },
-    [setNotification]
+    [setNotification, startGps]
   );
 
   const stopRecording = useCallback(
@@ -181,6 +225,7 @@ export function useObdTelemetry(
       setIsRecording(false);
       setRecordingStartedAt(null);
       setNotification(false);
+      stopGps();
 
       // Só as viagens automáticas se descartam: um arranque falso não deve encher a lista,
       // mas uma viagem iniciada à mão foi pedida de propósito.
@@ -256,12 +301,18 @@ export function useObdTelemetry(
         tempRef.current = { value: parseEngineCoolantTemp(tempResponse), at: Date.now() };
       }
 
+      const now = Date.now();
+      const position = positionRef.current;
+      const hasFreshPosition = position !== null && now - position.t <= GPS_STALE_MS;
+
       const sample: TelemetrySample = {
-        t: Date.now(),
+        t: now,
         rpm: parseEngineRpm(rpmResponse),
         speedKmh: parseVehicleSpeed(speedResponse),
         throttlePct: parseThrottlePosition(throttleResponse),
         engineTempC: tempRef.current.value,
+        lat: hasFreshPosition ? position.lat : null,
+        lon: hasFreshPosition ? position.lon : null,
       };
 
       const hasData = sample.rpm !== null || sample.speedKmh !== null;
@@ -291,13 +342,18 @@ export function useObdTelemetry(
     if (!elm || serviceStartedRef.current) return;
     serviceStartedRef.current = true;
 
-    BackgroundService.start(async () => {
-      while (BackgroundService.isRunning()) {
-        await pollOnce();
-        autoTick();
-        await sleep(pollDelayMs());
-      }
-    }, SERVICE_OPTIONS).catch((err) => {
+    (async () => {
+      // Com a localização concedida o serviço declara também o tipo "localização" (Android 14+),
+      // para o GPS continuar a funcionar com o ecrã bloqueado.
+      const withLocation = gpsEnabledRef.current && (await hasLocationPermission());
+      await BackgroundService.start(async () => {
+        while (BackgroundService.isRunning()) {
+          await pollOnce();
+          autoTick();
+          await sleep(pollDelayMs());
+        }
+      }, serviceOptions(withLocation));
+    })().catch((err) => {
       serviceStartedRef.current = false;
       setServiceFailed(true);
       setLastError(err instanceof Error ? err.message : 'Não foi possível iniciar o serviço em segundo plano.');
@@ -336,6 +392,8 @@ export function useObdTelemetry(
     return () => {
       // Ao desmontar fecha a viagem (se houver) e pára o serviço, para não ficar nada vivo.
       void recorderRef.current?.stop().catch(() => {});
+      gpsSubscriptionRef.current?.remove();
+      gpsSubscriptionRef.current = null;
       if (serviceStartedRef.current) {
         BackgroundService.stop().catch(() => {});
         serviceStartedRef.current = false;
