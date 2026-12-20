@@ -46,7 +46,7 @@ npx tsc --noEmit
 
 ## Roadmap
 
-See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) and 2 (automatic adapter connection) are implemented and waiting for an on-bike test; next are automatic trip recording, the final screens and release APK, and then the in-bike dashboard projection.
+See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) and 2 (automatic adapter connection) are done. Phase 3 (automatic trip recording) is implemented and waiting for an on-bike test; next are the final screens and release APK, and then the in-bike dashboard projection.
 
 ## Tech stack
 

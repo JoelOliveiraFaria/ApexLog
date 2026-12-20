@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import BackgroundService from 'react-native-background-actions';
 import { Elm327Client } from '../ble/Elm327Client';
 import { IgnitionTracker } from '../ble/connectionRules';
+import { deleteTrip, getTrip } from '../data/tripRepository';
 import { OBD_PIDS } from '../obd/pids';
 import {
   parseEngineCoolantTemp,
@@ -9,6 +10,7 @@ import {
   parseThrottlePosition,
   parseVehicleSpeed,
 } from '../obd/pidParser';
+import { AutoRecordTracker, isTripTooShort } from '../recording/autoRecordRules';
 import { TripRecorder } from '../recording/TripRecorder';
 import type { TelemetrySample } from '../types/telemetry';
 
@@ -17,16 +19,23 @@ const POLL_INTERVAL_MS = 150;
 const IGNITION_OFF_POLL_MS = 5000;
 /** RPM, velocidade e acelerador lêem-se em todos os ciclos; a temperatura muda devagar. */
 const TEMP_INTERVAL_MS = 2000;
+/** Uma velocidade mais velha que isto já não serve para decidir se a mota anda. */
+const SPEED_STALE_MS = 2500;
+
+const NOTIFICATION_IDLE = 'Ligado à mota. A viagem começa sozinha quando arrancares.';
+const NOTIFICATION_RECORDING = 'A gravar viagem...';
 
 /**
- * Opções do foreground service Android usado durante a gravação: mantém o processo vivo
- * (com wake lock) e mostra uma notificação persistente, para que o polling de PIDs não seja
- * suspenso pelo Doze/App Standby quando o ecrã bloqueia ou a app vai para segundo plano.
+ * Foreground service Android que corre desde que o adaptador fica pronto (não só ao gravar):
+ * mantém o processo vivo (com wake lock) e mostra uma notificação persistente, para que o
+ * polling de PIDs, a deteção de arranque e a reconexão não sejam suspensos pelo Doze/App Standby
+ * quando o ecrã bloqueia ou a app vai para segundo plano. O Android 12+ não deixa arrancar um
+ * serviço em primeiro plano a partir do segundo plano, por isso arranca com a app aberta e fica.
  */
-const RECORDING_SERVICE_OPTIONS = {
+const SERVICE_OPTIONS = {
   taskName: 'ApexLogTelemetry',
-  taskTitle: 'ApexLog a gravar viagem',
-  taskDesc: 'A recolher telemetria OBD2 da mota em segundo plano...',
+  taskTitle: 'ApexLog',
+  taskDesc: NOTIFICATION_IDLE,
   taskIcon: { name: 'ic_launcher', type: 'mipmap' },
   color: '#10b981',
   foregroundServiceType: ['connectedDevice' as const],
@@ -35,6 +44,21 @@ const RECORDING_SERVICE_OPTIONS = {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface TripClosedInfo {
+  /** Id da viagem guardada; null se foi descartada por ser demasiado curta. */
+  tripId: string | null;
+  discarded: boolean;
+  /** True se a viagem tinha começado sozinha (e não pelo botão manual). */
+  auto: boolean;
+}
+
+export interface UseObdTelemetryOptions {
+  /** Mota ativa; sem ela a gravação automática não arranca. */
+  motorcycleId: string | null;
+  /** Chamado sempre que uma viagem fecha (manual ou automática), para a UI atualizar a lista. */
+  onTripClosed?: (info: TripClosedInfo) => void;
 }
 
 interface UseObdTelemetryResult {
@@ -50,34 +74,48 @@ interface UseObdTelemetryResult {
 }
 
 /**
- * Faz o polling contínuo dos PIDs OBD2 (RPM, velocidade, acelerador, temperatura) e, durante
- * a gravação, entrega cada amostra ao `TripRecorder`, que a escreve no SQLite do telemóvel
- * (sem rede nem API). Uma leitura falhada fica `null`, nunca 0.
+ * Faz o polling contínuo dos PIDs OBD2 (RPM, velocidade, acelerador, temperatura) e grava as
+ * amostras no SQLite do telemóvel (sem rede nem API) através do `TripRecorder`. Uma leitura
+ * falhada fica `null`, nunca 0.
+ *
+ * Gravação automática: a viagem começa quando a velocidade passa de 5 km/h durante 3 s e acaba
+ * quando a mota desliga ou o Bluetooth está perdido há 3 min (ver `AutoRecordTracker`). O botão
+ * manual continua a funcionar. Viagens automáticas com menos de 1 min ou 200 m são descartadas.
  *
  * O cliente ELM327 é lido por uma ref: quando o adaptador reconecta e o `elm` muda, o ciclo
- * (inclusive o do foreground service, que foi arrancado com o cliente antigo) passa a usar o novo.
- *
- * Fora da gravação, o polling corre num ciclo normal (só serve para as gauges ao vivo, é
- * dispensável se o Android o suspender). Durante a gravação, corre dentro de um foreground
- * service (`react-native-background-actions`) para continuar com o ecrã bloqueado.
+ * (que corre dentro do foreground service, arrancado com o cliente antigo) passa a usar o novo.
  */
-export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult {
+export function useObdTelemetry(
+  elm: Elm327Client | null,
+  options: UseObdTelemetryOptions
+): UseObdTelemetryResult {
   const [latestSample, setLatestSample] = useState<TelemetrySample | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [pointsRecorded, setPointsRecorded] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
   const [ignitionOff, setIgnitionOff] = useState(false);
+  const [serviceFailed, setServiceFailed] = useState(false);
 
   const elmRef = useRef<Elm327Client | null>(elm);
-  const isRecordingRef = useRef(false);
+  const motorcycleIdRef = useRef<string | null>(options.motorcycleId);
+  const onTripClosedRef = useRef(options.onTripClosed);
   const isBusyRef = useRef(false);
+  const transitionRef = useRef(false);
+  const serviceStartedRef = useRef(false);
+  const autoStartedRef = useRef(false);
+  const lastSampleRef = useRef<TelemetrySample | null>(null);
+  const lastDataAtRef = useRef<number | null>(null);
   const ignitionTrackerRef = useRef(new IgnitionTracker());
   const ignitionOffRef = useRef(false);
+  const autoTrackerRef = useRef(new AutoRecordTracker());
   const tempRef = useRef<{ value: number | null; at: number }>({ value: null, at: 0 });
   const recorderRef = useRef<TripRecorder | null>(null);
   if (recorderRef.current === null) {
     recorderRef.current = new TripRecorder((message) => setLastError(message));
   }
+
+  motorcycleIdRef.current = options.motorcycleId;
+  onTripClosedRef.current = options.onTripClosed;
 
   // Novo cliente (ligação inicial ou reconexão): recomeça sem o estado "mota desligada".
   useEffect(() => {
@@ -92,6 +130,96 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
     () => (ignitionOffRef.current ? IGNITION_OFF_POLL_MS : POLL_INTERVAL_MS),
     []
   );
+
+  const setNotification = useCallback((recording: boolean) => {
+    if (!serviceStartedRef.current) return;
+    BackgroundService.updateNotification({
+      taskDesc: recording ? NOTIFICATION_RECORDING : NOTIFICATION_IDLE,
+    }).catch(() => {});
+  }, []);
+
+  const startRecording = useCallback(
+    async (motorcycleId: string, auto: boolean) => {
+      const recorder = recorderRef.current!;
+      setLastError(null);
+      await recorder.start(motorcycleId);
+
+      autoStartedRef.current = auto;
+      setPointsRecorded(0);
+      setIsRecording(true);
+      setNotification(true);
+    },
+    [setNotification]
+  );
+
+  const stopRecording = useCallback(
+    async (endedAt?: number): Promise<string | null> => {
+      const recorder = recorderRef.current!;
+      const wasAuto = autoStartedRef.current;
+
+      // Se o fecho falhar lança o erro e a viagem continua aberta (a UI continua em "a gravar").
+      const tripId = await recorder.stop(endedAt);
+      if (!tripId) return null;
+
+      autoStartedRef.current = false;
+      autoTrackerRef.current.markStopped();
+      setIsRecording(false);
+      setNotification(false);
+
+      // Só as viagens automáticas se descartam: um arranque falso não deve encher a lista,
+      // mas uma viagem iniciada à mão foi pedida de propósito.
+      let discarded = false;
+      if (wasAuto) {
+        const trip = await getTrip(tripId);
+        if (trip && trip.endedAt !== null && isTripTooShort(trip.endedAt - trip.startedAt, trip.distanceKm)) {
+          await deleteTrip(tripId);
+          discarded = true;
+        }
+      }
+
+      onTripClosedRef.current?.({ tripId: discarded ? null : tripId, discarded, auto: wasAuto });
+      return discarded ? null : tripId;
+    },
+    [setNotification]
+  );
+
+  /** Chamado a cada ciclo: decide se a viagem deve começar ou acabar sozinha. */
+  const autoTick = useCallback(() => {
+    const recorder = recorderRef.current!;
+    const now = Date.now();
+    const sample = lastSampleRef.current;
+    const speedKmh = sample && now - sample.t <= SPEED_STALE_MS ? sample.speedKmh : null;
+
+    const decision = autoTrackerRef.current.tick({
+      now,
+      speedKmh,
+      connectionReady: elmRef.current !== null,
+      ignitionOff: ignitionOffRef.current,
+      recording: recorder.isRecording,
+    });
+    if (decision === 'none' || transitionRef.current) return;
+
+    transitionRef.current = true;
+    if (decision === 'start') {
+      const motorcycleId = motorcycleIdRef.current;
+      if (!motorcycleId) {
+        transitionRef.current = false;
+        return;
+      }
+      startRecording(motorcycleId, true)
+        .catch((err) => setLastError(err instanceof Error ? err.message : 'Falha ao iniciar a viagem.'))
+        .finally(() => {
+          transitionRef.current = false;
+        });
+    } else {
+      // O fim é o último instante em que a ECU respondeu, não o de quando se deu por isso.
+      stopRecording(lastDataAtRef.current ?? undefined)
+        .catch((err) => setLastError(err instanceof Error ? err.message : 'Falha ao fechar a viagem.'))
+        .finally(() => {
+          transitionRef.current = false;
+        });
+    }
+  }, [startRecording, stopRecording]);
 
   const pollOnce = useCallback(async () => {
     const client = elmRef.current;
@@ -118,14 +246,18 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
         engineTempC: tempRef.current.value,
       };
 
-      const isOff = ignitionTrackerRef.current.record(sample.rpm !== null || sample.speedKmh !== null);
+      const hasData = sample.rpm !== null || sample.speedKmh !== null;
+      if (hasData) lastDataAtRef.current = sample.t;
+      const isOff = ignitionTrackerRef.current.record(hasData);
       ignitionOffRef.current = isOff;
       setIgnitionOff((previous) => (previous === isOff ? previous : isOff));
 
+      lastSampleRef.current = sample;
       setLatestSample(sample);
 
-      if (isRecordingRef.current) {
-        recorderRef.current?.push(sample);
+      const recorder = recorderRef.current!;
+      if (recorder.isRecording) {
+        recorder.push(sample);
         setPointsRecorded((count) => count + 1);
       }
     } catch (err) {
@@ -135,15 +267,35 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
     }
   }, []);
 
-  // Ciclo "leve" só para as gauges ao vivo quando não se está a gravar; pára durante a gravação
-  // para não colidir com o ciclo do foreground service (o ELM327 só aceita um comando de cada vez).
+  // Arranca o foreground service (e com ele o ciclo de leitura) assim que há adaptador pronto.
+  // Fica ativo durante reconexões: o Android 12+ não deixa arrancá-lo do segundo plano.
   useEffect(() => {
-    if (!elm || isRecording) return undefined;
+    if (!elm || serviceStartedRef.current) return;
+    serviceStartedRef.current = true;
+
+    BackgroundService.start(async () => {
+      while (BackgroundService.isRunning()) {
+        await pollOnce();
+        autoTick();
+        await sleep(pollDelayMs());
+      }
+    }, SERVICE_OPTIONS).catch((err) => {
+      serviceStartedRef.current = false;
+      setServiceFailed(true);
+      setLastError(err instanceof Error ? err.message : 'Não foi possível iniciar o serviço em segundo plano.');
+    });
+  }, [elm, pollOnce, autoTick, pollDelayMs]);
+
+  // Plano B se o serviço não arrancar (por exemplo, sem permissão de notificações): o mesmo
+  // ciclo corre no JavaScript normal, só enquanto a app está em primeiro plano.
+  useEffect(() => {
+    if (!elm || !serviceFailed) return undefined;
 
     let cancelled = false;
     (async () => {
       while (!cancelled) {
         await pollOnce();
+        autoTick();
         await sleep(pollDelayMs());
       }
     })();
@@ -151,58 +303,24 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
     return () => {
       cancelled = true;
     };
-  }, [elm, isRecording, pollOnce, pollDelayMs]);
+  }, [elm, serviceFailed, pollOnce, autoTick, pollDelayMs]);
 
   const startTripRecording = useCallback(
     async (motorcycleId: string) => {
-      const recorder = recorderRef.current!;
-      setLastError(null);
-      await recorder.start(motorcycleId);
-
-      setPointsRecorded(0);
-      isRecordingRef.current = true;
-      setIsRecording(true);
-
-      try {
-        await BackgroundService.start(async () => {
-          while (BackgroundService.isRunning()) {
-            await pollOnce();
-            await sleep(pollDelayMs());
-          }
-        }, RECORDING_SERVICE_OPTIONS);
-      } catch (err) {
-        // Sem foreground service não há gravação fiável: fecha a viagem acabada de abrir.
-        isRecordingRef.current = false;
-        setIsRecording(false);
-        await recorder.stop().catch(() => {});
-        throw err;
-      }
+      await startRecording(motorcycleId, false);
     },
-    [pollOnce, pollDelayMs]
+    [startRecording]
   );
 
-  const stopTripRecording = useCallback(async () => {
-    // Deixa de entregar amostras já, mas só passa a "parado" na UI depois de a viagem fechar:
-    // se o fecho falhar, o botão continua em "Finalizar" e dá para tentar de novo.
-    isRecordingRef.current = false;
-
-    try {
-      await BackgroundService.stop();
-    } catch (err) {
-      console.log('Erro ao parar o foreground service:', err);
-    }
-
-    const tripId = await recorderRef.current!.stop();
-    setIsRecording(false);
-    return tripId;
-  }, []);
+  const stopTripRecording = useCallback(() => stopRecording(), [stopRecording]);
 
   useEffect(() => {
     return () => {
-      if (isRecordingRef.current) {
+      // Ao desmontar fecha a viagem (se houver) e pára o serviço, para não ficar nada vivo.
+      void recorderRef.current?.stop().catch(() => {});
+      if (serviceStartedRef.current) {
         BackgroundService.stop().catch(() => {});
-        // Fecha também a viagem, para não ficar um recorder com timer vivo depois de a UI desmontar.
-        void recorderRef.current?.stop().catch(() => {});
+        serviceStartedRef.current = false;
       }
     };
   }, []);

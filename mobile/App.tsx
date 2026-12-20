@@ -6,6 +6,7 @@ import { useObdTelemetry } from './src/hooks/useObdTelemetry';
 import { MotorcycleSelector } from './src/components/MotorcycleSelector';
 import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
 import { listTrips, recoverOpenTrips } from './src/data/tripRepository';
+import { promptIgnoreBatteryOptimizations } from './src/system/batteryOptimization';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
 import { ThemeProvider, useTheme } from './src/theme';
@@ -93,7 +94,21 @@ function AppContent() {
     ignitionOff,
     startTripRecording,
     stopTripRecording,
-  } = useObdTelemetry(connection.client);
+  } = useObdTelemetry(connection.client, {
+    motorcycleId: selectedMotorcycle?.id ?? null,
+    // Viagens automáticas fecham sozinhas: atualiza a lista quando isso acontece.
+    onTripClosed: () => {
+      void refreshTrips();
+    },
+  });
+
+  // Na primeira vez que o adaptador fica pronto, pede (uma só vez) para a app não ser limitada em
+  // segundo plano, senão o Android pode matá-la com o ecrã bloqueado e a viagem fica com buracos.
+  useEffect(() => {
+    if (connection.status === 'ready') {
+      void promptIgnoreBatteryOptimizations();
+    }
+  }, [connection.status]);
 
   const handleToggleRecording = async () => {
     if (isTogglingRecording) return;
@@ -175,7 +190,7 @@ function AppContent() {
         <View style={styles.statusBox}>
           <Text style={styles.statusLabel}>Estado da Gravação:</Text>
           <Text style={[styles.statusValue, isRecording ? styles.textGreen : styles.textOrange]}>
-            {isRecording ? `A GRAVAR → ${pointsRecorded} pontos` : 'PARADA'}
+            {isRecording ? `A GRAVAR → ${pointsRecorded} pontos` : 'À ESPERA (começa sozinha ao arrancar)'}
           </Text>
         </View>
 

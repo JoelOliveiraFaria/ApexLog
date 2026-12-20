@@ -77,6 +77,13 @@ describe('TripRecorder', () => {
     expect(recorder.isRecording).toBe(false);
   });
 
+  it('stop(endedAt) fecha a viagem no instante dado (último dado, não "agora")', async () => {
+    const recorder = new TripRecorder();
+    await recorder.start('moto-1');
+    await recorder.stop(12345);
+    expect(mockFinish).toHaveBeenCalledWith('trip-1', 12345);
+  });
+
   it('stop() sem viagem devolve null', async () => {
     expect(await new TripRecorder().stop()).toBeNull();
   });

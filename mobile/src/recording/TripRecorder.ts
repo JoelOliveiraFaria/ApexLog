@@ -76,10 +76,12 @@ export class TripRecorder {
 
   /**
    * Para o timer, escreve o que falta e fecha a viagem (calcula as estatísticas). Devolve o id fechado.
+   * `endedAt` define o fim da viagem (por omissão, agora): quando a viagem acaba por perda de ligação
+   * ou ignição desligada, é o instante do último dado e não o de quando se deu por isso.
    * Se ainda sobrarem amostras por escrever, ou se o fecho falhar, lança o erro SEM limpar o estado:
    * a viagem continua aberta e um novo `stop()` volta a tentar (nada é descartado em silêncio).
    */
-  async stop(): Promise<string | null> {
+  async stop(endedAt?: number): Promise<string | null> {
     const tripId = this.tripId;
     if (!tripId) return null;
 
@@ -88,14 +90,20 @@ export class TripRecorder {
       this.timer = null;
     }
 
-    for (let attempt = 0; attempt < 3 && this.buffer.length > 0; attempt += 1) {
-      await this.flush();
-    }
-    if (this.buffer.length > 0) {
-      throw new Error(`${this.buffer.length} amostras por guardar; tenta finalizar outra vez.`);
-    }
+    try {
+      for (let attempt = 0; attempt < 3 && this.buffer.length > 0; attempt += 1) {
+        await this.flush();
+      }
+      if (this.buffer.length > 0) {
+        throw new Error(`${this.buffer.length} amostras por guardar; tenta finalizar outra vez.`);
+      }
 
-    await finishTrip(tripId, Date.now());
+      await finishTrip(tripId, endedAt ?? Date.now());
+    } catch (err) {
+      // A viagem continua aberta: volta a escrever o buffer a cada segundo até um novo stop() ter sucesso.
+      this.startTimer();
+      throw err;
+    }
 
     this.tripId = null;
     this.buffer = [];
