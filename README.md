@@ -13,7 +13,7 @@ Motorcycles (make, model, year, nickname) are stored locally; the CFMOTO 450 SR 
 
 ## Architecture
 
-Everything lives in `mobile/` (Expo / React Native, TypeScript):
+Everything lives in `app/` (Expo / React Native, TypeScript). The folder name is deliberately short: on Windows the C++ build of some native modules fails when the project path is too long (the `ninja` limit is 260 characters):
 
 - `src/ble/` — ELM327 BLE client (characteristic discovery, one command at a time, timeouts)
 - `src/obd/` — PID definitions and response parsers
@@ -32,7 +32,7 @@ Everything lives in `mobile/` (Expo / React Native, TypeScript):
 ## Getting started
 
 ```bash
-cd mobile
+cd app
 npm install
 npm run android   # builds and installs on a USB-connected device
 ```
@@ -51,12 +51,12 @@ See `ApexLog - Plano de implementação.docx`. Phases 1 (local storage, no API) 
 ## Release APK
 
 ```bash
-cd mobile
+cd app
 npx expo prebuild --clean --platform android
 npx expo run:android --variant release    # or: cd android && ./gradlew app:assembleRelease
 ```
 
-The APK is written to `mobile/android/app/build/outputs/apk/release/app-release.apk`. It is signed with your own keystore when these Gradle properties are set in `~/.gradle/gradle.properties` (outside the repository), and with the debug key otherwise:
+The APK is written to `app/android/app/build/outputs/apk/release/app-release.apk`. It is signed with your own keystore when these Gradle properties are set in `~/.gradle/gradle.properties` (outside the repository), and with the debug key otherwise:
 
 ```properties
 APEXLOG_KEYSTORE_PATH=C:/path/to/apexlog-release.keystore
