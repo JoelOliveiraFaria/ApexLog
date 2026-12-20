@@ -1,6 +1,6 @@
 import { randomUUID } from 'expo-crypto';
 import { getDatabase } from '../db/database';
-import { SETTING_ACTIVE_MOTORCYCLE } from '../db/migrations';
+import { SETTING_ACTIVE_MOTORCYCLE } from '../db/schema';
 import type { Motorcycle } from '../types/motorcycle';
 import { getSetting, setSetting } from './settingsRepository';
 

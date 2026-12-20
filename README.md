@@ -19,7 +19,7 @@ Everything lives in `mobile/` (Expo / React Native, TypeScript):
 - `src/obd/` — PID definitions and response parsers
 - `src/hooks/useObdTelemetry.ts` — polling loop and foreground service
 - `src/recording/TripRecorder.ts` — buffers samples and writes them to SQLite every second
-- `src/db/` — SQLite connection and versioned migrations (`PRAGMA user_version`)
+- `src/db/` — SQLite connection and the schema, created from scratch on first launch (no migrations)
 - `src/data/` — repositories (trips, motorcycles, settings)
 - `src/domain/tripStats.ts` — pure trip statistics, unit tested
 

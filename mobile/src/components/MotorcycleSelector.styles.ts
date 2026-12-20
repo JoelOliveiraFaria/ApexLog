@@ -1,0 +1,132 @@
+import { StyleSheet } from 'react-native';
+import type { ColorPalette } from '../theme';
+
+export const createStyles = (colors: ColorPalette) =>
+  StyleSheet.create({
+    stateBox: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 16,
+      padding: 20,
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    stateText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      marginTop: 8,
+    },
+    errorText: {
+      color: colors.danger,
+      fontSize: 13,
+      textAlign: 'center',
+      marginBottom: 8,
+    },
+    retryButton: {
+      marginTop: 12,
+      paddingVertical: 8,
+      paddingHorizontal: 16,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    retryButtonText: {
+      color: colors.textPrimary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    card: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 16,
+      padding: 16,
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    cardSelected: {
+      borderColor: colors.accent,
+      backgroundColor: colors.accentBg,
+    },
+    nickname: {
+      color: colors.textPrimary,
+      fontSize: 16,
+      fontWeight: 'bold',
+    },
+    details: {
+      color: colors.textMuted,
+      fontSize: 12,
+      marginTop: 2,
+    },
+    checkmark: {
+      color: colors.accent,
+      fontSize: 20,
+      fontWeight: 'bold',
+    },
+    addButton: {
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderStyle: 'dashed',
+      borderRadius: 16,
+      paddingVertical: 14,
+      alignItems: 'center',
+      marginBottom: 12,
+    },
+    addButtonText: {
+      color: colors.textSecondary,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    addForm: {
+      backgroundColor: colors.card,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 16,
+      padding: 16,
+      marginBottom: 12,
+    },
+    input: {
+      backgroundColor: colors.input,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      padding: 12,
+      color: colors.textPrimary,
+      marginBottom: 10,
+    },
+    addFormActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      gap: 10,
+      marginTop: 4,
+    },
+    cancelButton: {
+      paddingVertical: 10,
+      paddingHorizontal: 16,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    cancelButtonText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      fontWeight: '600',
+    },
+    saveButton: {
+      backgroundColor: colors.accent,
+      paddingVertical: 10,
+      paddingHorizontal: 20,
+      borderRadius: 12,
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 90,
+    },
+    saveButtonText: {
+      color: '#ffffff',
+      fontSize: 13,
+      fontWeight: '700',
+    },
+  });

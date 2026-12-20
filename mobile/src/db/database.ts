@@ -1,13 +1,13 @@
 import * as SQLite from 'expo-sqlite';
-import { runMigrations } from './migrations';
+import { initSchema } from './schema';
 
 const DATABASE_NAME = 'apexlog.db';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 /**
- * Abre a base de dados (singleton) e aplica as migrações pendentes na primeira chamada.
- * Chamadas concorrentes partilham a mesma promessa, por isso a migração corre uma só vez.
+ * Abre a base de dados (singleton) e cria o esquema (se faltar) na primeira chamada.
+ * Chamadas concorrentes partilham a mesma promessa, por isso o esquema é criado uma só vez.
  */
 export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
@@ -15,7 +15,7 @@ export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
       const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
       try {
         await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 2000;');
-        await runMigrations(db);
+        await initSchema(db);
       } catch (err) {
         await db.closeAsync().catch(() => {});
         throw err;

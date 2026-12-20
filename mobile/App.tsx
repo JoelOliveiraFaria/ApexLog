@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  StyleSheet,
   Text,
   View,
   TouchableOpacity,
@@ -19,7 +18,8 @@ import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleR
 import { listTrips, recoverOpenTrips } from './src/data/tripRepository';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
-import { ThemeProvider, useTheme, type ColorPalette } from './src/theme';
+import { ThemeProvider, useTheme } from './src/theme';
+import { createStyles } from './App.styles';
 
 // Criar a instância global do gestor de Bluetooth
 const manager = new BleManager();
@@ -260,7 +260,7 @@ function AppContent() {
   // Ecrã de Telemetria (pós-conexão + protocolo ELM327 inicializado)
   if (connectedDevice && elmClient) {
     return (
-      <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 60 }}>
+      <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
         <StatusBar style={colors.statusBarStyle} />
 
         <View style={styles.header}>
@@ -401,185 +401,3 @@ function AppContent() {
     </View>
   );
 }
-
-const createStyles = (colors: ColorPalette) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.background,
-      paddingTop: 60,
-      paddingHorizontal: 24,
-    },
-    header: {
-      marginBottom: 24,
-    },
-    title: {
-      fontSize: 28,
-      fontWeight: 'bold',
-      color: colors.textPrimary,
-      letterSpacing: 1,
-    },
-    subtitle: {
-      color: colors.accent,
-    },
-    description: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      marginTop: 4,
-    },
-    statusBox: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      marginBottom: 24,
-    },
-    statusLabel: {
-      color: colors.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
-      textTransform: 'uppercase',
-    },
-    statusValue: {
-      fontSize: 16,
-      fontWeight: 'bold',
-      marginTop: 4,
-      color: colors.warning,
-    },
-    textGreen: { color: colors.accent },
-    textOrange: { color: colors.warning },
-    errorBox: {
-      backgroundColor: colors.dangerBg,
-      borderWidth: 1,
-      borderColor: colors.dangerBorder,
-      borderRadius: 16,
-      padding: 16,
-      marginBottom: 24,
-    },
-    errorText: {
-      color: colors.danger,
-      fontSize: 13,
-    },
-    gaugeGrid: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      justifyContent: 'space-between',
-      marginBottom: 24,
-    },
-    gaugeCard: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      width: '48%',
-      marginBottom: 12,
-    },
-    gaugeLabel: {
-      color: colors.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
-      textTransform: 'uppercase',
-      marginBottom: 6,
-    },
-    gaugeValue: {
-      color: colors.textPrimary,
-      fontSize: 24,
-      fontWeight: 'bold',
-    },
-    gaugeUnit: {
-      fontSize: 12,
-      color: colors.textSecondary,
-      fontWeight: '500',
-    },
-    input: {
-      backgroundColor: colors.input,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      color: colors.textPrimary,
-      marginBottom: 12,
-    },
-    button: {
-      backgroundColor: colors.accent,
-      borderRadius: 16,
-      paddingVertical: 16,
-      alignItems: 'center',
-      justifyContent: 'center',
-      marginTop: 8,
-      marginBottom: 24,
-      shadowColor: colors.accent,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.2,
-      shadowRadius: 8,
-    },
-    buttonStop: {
-      backgroundColor: '#ef4444',
-      shadowColor: '#ef4444',
-    },
-    buttonDisabled: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    buttonText: {
-      color: '#ffffff',
-      fontSize: 16,
-      fontWeight: 'bold',
-    },
-    linkButton: {
-      alignItems: 'center',
-      paddingBottom: 24,
-    },
-    linkButtonText: {
-      color: colors.textMuted,
-      fontSize: 14,
-      fontWeight: '600',
-    },
-    sectionTitle: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      fontWeight: '600',
-      marginBottom: 12,
-      textTransform: 'uppercase',
-    },
-    deviceCard: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      flexDirection: 'row',
-      justifyContent: 'space-between',
-      alignItems: 'center',
-      marginBottom: 12,
-    },
-    deviceName: {
-      color: colors.textPrimary,
-      fontSize: 16,
-      fontWeight: 'bold',
-    },
-    deviceMac: {
-      color: colors.textMuted,
-      fontSize: 12,
-      marginTop: 2,
-    },
-    connectLink: {
-      color: colors.accent,
-      fontWeight: 'bold',
-      fontSize: 14,
-    },
-    tripText: {
-      color: colors.textSecondary,
-      fontSize: 13,
-      marginTop: 6,
-    },
-    emptyText: {
-      color: colors.placeholder,
-      textAlign: 'center',
-      marginTop: 40,
-      fontSize: 14,
-    },
-  });
