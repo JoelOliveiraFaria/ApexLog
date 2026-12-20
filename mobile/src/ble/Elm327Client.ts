@@ -5,8 +5,12 @@ import { asciiToBase64, base64ToAscii } from './base64';
 const PROMPT_CHAR = '>';
 const DEFAULT_COMMAND_TIMEOUT_MS = 3000;
 
-/** Sequência de comandos AT para colocar o ELM327 num estado previsível e sem eco/prompt ruidoso. */
-const INIT_SEQUENCE = ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'];
+/**
+ * Sequência de comandos AT para colocar o ELM327 num estado previsível e sem eco/prompt ruidoso.
+ * ATAT1 liga o timeout adaptativo: o adaptador deixa de esperar o tempo máximo por cada resposta,
+ * o que acelera o ciclo de polling.
+ */
+const INIT_SEQUENCE = ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATAT1', 'ATSP0'];
 
 interface PendingCommand {
   resolve: (value: string) => void;

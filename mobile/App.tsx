@@ -1,17 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import {
-  Text,
-  View,
-  TouchableOpacity,
-  FlatList,
-  PermissionsAndroid,
-  Platform,
-  ActivityIndicator,
-  ScrollView,
-} from 'react-native';
-import { BleManager, Device } from 'react-native-ble-plx';
+import { Text, View, TouchableOpacity, FlatList, ActivityIndicator, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Elm327Client } from './src/ble/Elm327Client';
+import { useConnection, type UseConnectionResult } from './src/ble/useConnection';
 import { useObdTelemetry } from './src/hooks/useObdTelemetry';
 import { MotorcycleSelector } from './src/components/MotorcycleSelector';
 import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
@@ -20,9 +10,6 @@ import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
 import { ThemeProvider, useTheme } from './src/theme';
 import { createStyles } from './App.styles';
-
-// Criar a instância global do gestor de Bluetooth
-const manager = new BleManager();
 
 function formatTripLine(trip: Trip): string {
   const date = new Date(trip.startedAt).toLocaleString('pt-PT', {
@@ -33,6 +20,23 @@ function formatTripLine(trip: Trip): string {
   });
   const minutes = trip.endedAt ? Math.round((trip.endedAt - trip.startedAt) / 60000) : 0;
   return `${date} · ${minutes} min · ${trip.distanceKm.toFixed(1)} km · máx ${trip.maxSpeedKmh ?? '--'} km/h`;
+}
+
+/** Texto do estado da ligação ao adaptador, para o ecrã de espera e para o aviso durante a gravação. */
+function describeConnection(connection: UseConnectionResult): string {
+  const target = connection.adapterName ?? 'adaptador';
+  switch (connection.status) {
+    case 'connecting':
+      return `A ligar a ${target}...`;
+    case 'initializing':
+      return 'A inicializar o protocolo ELM327...';
+    case 'lost':
+      return `Ligação perdida. A tentar reconectar${connection.attempt > 0 ? ` (tentativa ${connection.attempt})` : ''}...`;
+    case 'ready':
+      return `Ligado a ${target}`;
+    default:
+      return 'A preparar o Bluetooth...';
+  }
 }
 
 export default function App() {
@@ -49,19 +53,13 @@ function AppContent() {
   const [isDbReady, setIsDbReady] = useState(false);
   const [trips, setTrips] = useState<Trip[]>([]);
   const [isTogglingRecording, setIsTogglingRecording] = useState(false);
-
-  const [isScanning, setIsScanning] = useState(false);
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [connectedDevice, setConnectedDevice] = useState<Device | null>(null);
-  const [elmClient, setElmClient] = useState<Elm327Client | null>(null);
-  const [isInitializingElm, setIsInitializingElm] = useState(false);
   const [selectedMotorcycle, setSelectedMotorcycle] = useState<Motorcycle | null>(null);
 
   const refreshTrips = async () => {
     setTrips(await listTrips(10));
   };
 
-  // Arranque: abre a BD (aplica migrações), fecha viagens que ficaram abertas (app morta a meio)
+  // Arranque: abre a BD (cria o esquema), fecha viagens que ficaram abertas (app morta a meio)
   // e carrega a mota ativa. Tudo local, sem rede.
   useEffect(() => {
     (async () => {
@@ -83,130 +81,19 @@ function AppContent() {
     await setActiveMotorcycle(motorcycle.id);
   };
 
+  // Liga sozinho ao adaptador (guardado) assim que a BD está pronta: permissões, Bluetooth,
+  // reconexão e scan só na primeira vez.
+  const connection = useConnection(isDbReady);
+
   const {
     latestSample,
     isRecording,
     pointsRecorded,
     lastError,
+    ignitionOff,
     startTripRecording,
     stopTripRecording,
-  } = useObdTelemetry(elmClient);
-
-  // 1. Pedir permissões de Hardware (Crítico para Android 12+)
-  const requestPermissions = async () => {
-    if (Platform.OS === 'android') {
-      const scanGranted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
-        {
-          title: "Permissão de Scan Bluetooth",
-          message: "O ApexLog precisa de acesso para procurar o iCar Pro.",
-          buttonNeutral: "Depois",
-          buttonNegative: "Cancelar",
-          buttonPositive: "Aceitar",
-        }
-      );
-      const connectGranted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-        {
-          title: "Permissão de Conexão Bluetooth",
-          message: "O ApexLog precisa de autorização para ligar ao OBD2.",
-          buttonNeutral: "Depois",
-          buttonNegative: "Cancelar",
-          buttonPositive: "Aceitar",
-        }
-      );
-      const locationGranted = await PermissionsAndroid.request(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        {
-          title: "Permissão de Localização",
-          message: "O Bluetooth necessita de localização para detetar aparelhos próximos.",
-          buttonNeutral: "Depois",
-          buttonNegative: "Cancelar",
-          buttonPositive: "Aceitar",
-        }
-      );
-
-      return (
-        scanGranted === PermissionsAndroid.RESULTS.GRANTED &&
-        connectGranted === PermissionsAndroid.RESULTS.GRANTED &&
-        locationGranted === PermissionsAndroid.RESULTS.GRANTED
-      );
-    }
-    return true; // iOS lida com isto via app.json
-  };
-
-  // 2. Iniciar a busca pelo vGate iCar Pro
-  const startScan = async () => {
-    const hasPermission = await requestPermissions();
-    if (!hasPermission) {
-      alert("Permissões de Bluetooth rejeitadas.");
-      return;
-    }
-
-    setDevices([]);
-    setIsScanning(true);
-
-    manager.startDeviceScan(null, null, (error, device) => {
-      if (error) {
-        console.log("Erro no Scan:", error);
-        setIsScanning(false);
-        return;
-      }
-
-      if (device && device.name) {
-        setDevices((prevDevices) => {
-          // Evitar duplicados na lista do ecrã
-          if (prevDevices.some((d) => d.id === device.id)) {
-            return prevDevices;
-          }
-          return [...prevDevices, device];
-        });
-      }
-    });
-
-    // Parar o scan automaticamente após 10 segundos para poupar bateria
-    setTimeout(() => {
-      manager.stopDeviceScan();
-      setIsScanning(false);
-    }, 10000);
-  };
-
-  // 3. Ligar ao Dispositivo OBD2 e inicializar o protocolo ELM327
-  const connectToDevice = async (device: Device) => {
-    manager.stopDeviceScan();
-    setIsScanning(false);
-
-    try {
-      console.log(`A tentar ligar a: ${device.name}`);
-      const connected = await manager.connectToDevice(device.id);
-      const discovered = await connected.discoverAllServicesAndCharacteristics();
-      setConnectedDevice(discovered);
-
-      setIsInitializingElm(true);
-      const client = await Elm327Client.discover(discovered);
-      await client.initializeProtocol();
-      setElmClient(client);
-    } catch (err) {
-      console.log("Erro ao conectar/inicializar ELM327:", err);
-      alert("Falha na conexão ou inicialização do adaptador OBD2. Verifica se está ligado à mota.");
-      setConnectedDevice(null);
-    } finally {
-      setIsInitializingElm(false);
-    }
-  };
-
-  // 4. Desligar e voltar ao ecrã de scan
-  const disconnect = async () => {
-    try {
-      elmClient?.destroy();
-      if (connectedDevice) {
-        await manager.cancelDeviceConnection(connectedDevice.id);
-      }
-    } finally {
-      setElmClient(null);
-      setConnectedDevice(null);
-    }
-  };
+  } = useObdTelemetry(connection.client);
 
   const handleToggleRecording = async () => {
     if (isTogglingRecording) return;
@@ -236,12 +123,12 @@ function AppContent() {
   if (!isDbReady) {
     return (
       <View style={styles.container}>
-        <ActivityIndicator color="#10b981" />
+        <ActivityIndicator color={colors.accent} />
       </View>
     );
   }
 
-  // Ecrã 1: escolher (ou criar) a mota antes de sequer procurar o OBD2
+  // Ecrã 1: escolher (ou criar) a mota antes de sequer ligar ao OBD2
   if (!selectedMotorcycle) {
     return (
       <View style={styles.container}>
@@ -257,16 +144,33 @@ function AppContent() {
     );
   }
 
-  // Ecrã de Telemetria (pós-conexão + protocolo ELM327 inicializado)
-  if (connectedDevice && elmClient) {
+  const motorcycleLabel = selectedMotorcycle.nickname || `${selectedMotorcycle.make} ${selectedMotorcycle.model}`;
+
+  // Ecrã de Telemetria. Fica visível também se a ligação cair a meio de uma gravação, para
+  // se poder finalizar a viagem e ver que o adaptador está a reconectar.
+  if ((connection.status === 'ready' && connection.client) || isRecording) {
     return (
       <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent}>
         <StatusBar style={colors.statusBarStyle} />
 
         <View style={styles.header}>
           <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>TELEMETRIA</Text></Text>
-          <Text style={styles.description}>{connectedDevice.name}</Text>
+          <Text style={styles.description}>{describeConnection(connection)}</Text>
         </View>
+
+        {connection.status !== 'ready' && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>{describeConnection(connection)}</Text>
+          </View>
+        )}
+
+        {connection.status === 'ready' && ignitionOff && (
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>
+              A mota não responde (ignição desligada?). A ler de 5 em 5 segundos até voltar.
+            </Text>
+          </View>
+        )}
 
         <View style={styles.statusBox}>
           <Text style={styles.statusLabel}>Estado da Gravação:</Text>
@@ -302,9 +206,7 @@ function AppContent() {
 
         <View style={styles.statusBox}>
           <Text style={styles.statusLabel}>Mota utilizada:</Text>
-          <Text style={styles.statusValue}>
-            {selectedMotorcycle.nickname || `${selectedMotorcycle.make} ${selectedMotorcycle.model}`}
-          </Text>
+          <Text style={styles.statusValue}>{motorcycleLabel}</Text>
         </View>
 
         <TouchableOpacity
@@ -315,89 +217,121 @@ function AppContent() {
           <Text style={styles.buttonText}>{isRecording ? 'Finalizar Viagem' : 'Iniciar Gravação'}</Text>
         </TouchableOpacity>
 
-        {/* Não se pode desligar o adaptador a meio de uma gravação: finaliza a viagem primeiro. */}
+        {/* Não se esquece o adaptador a meio de uma gravação: finaliza a viagem primeiro. */}
         {!isRecording && (
-          <TouchableOpacity style={styles.linkButton} onPress={disconnect}>
-            <Text style={styles.linkButtonText}>Desligar do adaptador</Text>
+          <TouchableOpacity style={styles.linkButton} onPress={connection.forgetAdapter}>
+            <Text style={styles.linkButtonText}>Esquecer adaptador</Text>
           </TouchableOpacity>
         )}
       </ScrollView>
     );
   }
 
+  // Ecrã de ligação: mostra o estado do Bluetooth/adaptador e, só na primeira vez, a lista para escolher.
   return (
     <View style={styles.container}>
       <StatusBar style={colors.statusBarStyle} />
 
-      {/* Cabeçalho */}
       <View style={styles.header}>
         <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>MOBILE</Text></Text>
         <Text style={styles.description}>Unidade de Aquisição de Telemetria OBD2</Text>
       </View>
 
-      {/* Estado da Conexão */}
       <View style={styles.statusBox}>
         <Text style={styles.statusLabel}>Mota selecionada:</Text>
-        <Text style={styles.statusValue}>
-          {selectedMotorcycle.nickname || `${selectedMotorcycle.make} ${selectedMotorcycle.model}`}
-        </Text>
+        <Text style={styles.statusValue}>{motorcycleLabel}</Text>
       </View>
       <TouchableOpacity onPress={() => setSelectedMotorcycle(null)} style={styles.linkButton}>
         <Text style={styles.linkButtonText}>Trocar mota</Text>
       </TouchableOpacity>
 
-      <View style={styles.statusBox}>
-        <Text style={styles.statusLabel}>Estado do Hardware:</Text>
-        <Text style={styles.statusValue}>
-          {isInitializingElm ? 'A INICIALIZAR PROTOCOLO ELM327...' : 'DESCONECTADO'}
-        </Text>
-      </View>
-
-      {/* Últimas viagens guardadas no telemóvel */}
-      {trips.length > 0 && (
-        <View style={styles.statusBox}>
-          <Text style={styles.statusLabel}>Últimas viagens</Text>
-          {trips.slice(0, 3).map((trip) => (
-            <Text key={trip.id} style={styles.tripText}>
-              {formatTripLine(trip)}
+      {connection.status === 'permissionsDenied' && (
+        <>
+          <View style={styles.errorBox}>
+            <Text style={styles.errorText}>
+              Faltam as permissões de Bluetooth. Sem elas a app não consegue ligar ao adaptador.
             </Text>
-          ))}
-        </View>
+          </View>
+          <TouchableOpacity style={styles.button} onPress={connection.retryPermissions}>
+            <Text style={styles.buttonText}>Dar permissões</Text>
+          </TouchableOpacity>
+        </>
       )}
 
-      {/* Botão de Ação */}
-      <TouchableOpacity
-        style={[styles.button, (isScanning || isInitializingElm) && styles.buttonDisabled]}
-        onPress={startScan}
-        disabled={isScanning || isInitializingElm}
-      >
-        {isScanning || isInitializingElm ? (
-          <ActivityIndicator color="#10b981" />
-        ) : (
-          <Text style={styles.buttonText}>Procurar iCar Pro (OBD2)</Text>
-        )}
-      </TouchableOpacity>
-
-      {/* Lista de Dispositivos Encontrados */}
-      <Text style={styles.sectionTitle}>Dispositivos detetados:</Text>
-      <FlatList
-        data={devices}
-        keyExtractor={(item) => item.id}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={styles.deviceCard} onPress={() => connectToDevice(item)}>
-            <View>
-              <Text style={styles.deviceName}>{item.name}</Text>
-              <Text style={styles.deviceMac}>{item.id}</Text>
-            </View>
-            <Text style={styles.connectLink}>Ligar →</Text>
+      {connection.status === 'bluetoothOff' && (
+        <>
+          <View style={styles.statusBox}>
+            <Text style={styles.statusLabel}>Bluetooth</Text>
+            <Text style={styles.statusValue}>DESLIGADO</Text>
+          </View>
+          <TouchableOpacity style={styles.button} onPress={connection.enableBluetooth}>
+            <Text style={styles.buttonText}>Ligar Bluetooth</Text>
           </TouchableOpacity>
-        )}
-        ListEmptyComponent={
-          !isScanning ? (
-            <Text style={styles.emptyText}>Nenhum dispositivo Bluetooth na área.</Text>
-          ) : null
-        }
-      />
+        </>
+      )}
+
+      {connection.status === 'scanning' && (
+        <>
+          <Text style={styles.sectionTitle}>Escolhe o teu adaptador OBD2 (só da primeira vez):</Text>
+          <FlatList
+            data={connection.adapters}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => (
+              <TouchableOpacity style={styles.deviceCard} onPress={() => connection.selectAdapter(item.id)}>
+                <View>
+                  <Text style={styles.deviceName}>{item.name}</Text>
+                  <Text style={styles.deviceMac}>{item.id}</Text>
+                </View>
+                <Text style={styles.connectLink}>Ligar →</Text>
+              </TouchableOpacity>
+            )}
+            ListEmptyComponent={
+              <View>
+                <ActivityIndicator color={colors.accent} />
+                <Text style={styles.emptyText}>
+                  A procurar o adaptador. Liga a mota (ou a ignição) para ele ligar.
+                </Text>
+              </View>
+            }
+          />
+          {connection.error && <Text style={styles.errorText}>{connection.error}</Text>}
+        </>
+      )}
+
+      {(connection.status === 'idle' ||
+        connection.status === 'connecting' ||
+        connection.status === 'initializing' ||
+        connection.status === 'lost') && (
+        <>
+          <View style={styles.statusBox}>
+            <Text style={styles.statusLabel}>Estado do adaptador</Text>
+            <Text style={styles.statusValue}>{describeConnection(connection)}</Text>
+          </View>
+
+          {connection.error && connection.status === 'lost' && (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{connection.error}</Text>
+            </View>
+          )}
+
+          {trips.length > 0 && (
+            <View style={styles.statusBox}>
+              <Text style={styles.statusLabel}>Últimas viagens</Text>
+              {trips.slice(0, 3).map((trip) => (
+                <Text key={trip.id} style={styles.tripText}>
+                  {formatTripLine(trip)}
+                </Text>
+              ))}
+            </View>
+          )}
+
+          {connection.hasSavedAdapter && (
+            <TouchableOpacity style={styles.linkButton} onPress={connection.forgetAdapter}>
+              <Text style={styles.linkButtonText}>Esquecer adaptador e escolher outro</Text>
+            </TouchableOpacity>
+          )}
+        </>
+      )}
     </View>
   );
 }

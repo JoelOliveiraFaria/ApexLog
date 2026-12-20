@@ -22,7 +22,11 @@
       "permissions": [
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
-        "android.permission.BLUETOOTH_CONNECT"
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.WAKE_LOCK"
       ],
       "package": "com.anonymous.mobile"
     },
@@ -34,6 +38,7 @@
         "react-native-ble-plx",
         {
           "isBackgroundEnabled": false,
+          "neverForLocation": true,
           "modes": [
             "peripheral",
             "central"
@@ -42,7 +47,8 @@
           "bluetoothAlwaysPermission": "O ApexLog necessita de Bluetooth constante para registar a telemetria da sua mota."
         }
       ],
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/withForegroundServiceType"
     ]
   }
 }

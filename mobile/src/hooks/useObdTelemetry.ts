@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import BackgroundService from 'react-native-background-actions';
 import { Elm327Client } from '../ble/Elm327Client';
+import { IgnitionTracker } from '../ble/connectionRules';
 import { OBD_PIDS } from '../obd/pids';
 import {
   parseEngineCoolantTemp,
@@ -12,6 +13,10 @@ import { TripRecorder } from '../recording/TripRecorder';
 import type { TelemetrySample } from '../types/telemetry';
 
 const POLL_INTERVAL_MS = 150;
+/** Com a mota desligada (ECU sem resposta) sonda devagar até ela voltar. */
+const IGNITION_OFF_POLL_MS = 5000;
+/** RPM, velocidade e acelerador lêem-se em todos os ciclos; a temperatura muda devagar. */
+const TEMP_INTERVAL_MS = 2000;
 
 /**
  * Opções do foreground service Android usado durante a gravação: mantém o processo vivo
@@ -37,6 +42,8 @@ interface UseObdTelemetryResult {
   isRecording: boolean;
   pointsRecorded: number;
   lastError: string | null;
+  /** True quando a ECU deixou de responder a vários ciclos seguidos (mota desligada). */
+  ignitionOff: boolean;
   startTripRecording: (motorcycleId: string) => Promise<void>;
   /** Devolve o id da viagem fechada (ou null se não havia nenhuma a gravar). */
   stopTripRecording: () => Promise<string | null>;
@@ -47,42 +54,73 @@ interface UseObdTelemetryResult {
  * a gravação, entrega cada amostra ao `TripRecorder`, que a escreve no SQLite do telemóvel
  * (sem rede nem API). Uma leitura falhada fica `null`, nunca 0.
  *
- * Fora da gravação, o polling corre num `setInterval` normal (só serve para as gauges ao
- * vivo, é dispensável se o Android o suspender). Durante a gravação, corre dentro de um
- * foreground service (`react-native-background-actions`) para continuar com o ecrã bloqueado.
+ * O cliente ELM327 é lido por uma ref: quando o adaptador reconecta e o `elm` muda, o ciclo
+ * (inclusive o do foreground service, que foi arrancado com o cliente antigo) passa a usar o novo.
+ *
+ * Fora da gravação, o polling corre num ciclo normal (só serve para as gauges ao vivo, é
+ * dispensável se o Android o suspender). Durante a gravação, corre dentro de um foreground
+ * service (`react-native-background-actions`) para continuar com o ecrã bloqueado.
  */
 export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult {
   const [latestSample, setLatestSample] = useState<TelemetrySample | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [pointsRecorded, setPointsRecorded] = useState(0);
   const [lastError, setLastError] = useState<string | null>(null);
+  const [ignitionOff, setIgnitionOff] = useState(false);
 
+  const elmRef = useRef<Elm327Client | null>(elm);
   const isRecordingRef = useRef(false);
   const isBusyRef = useRef(false);
+  const ignitionTrackerRef = useRef(new IgnitionTracker());
+  const ignitionOffRef = useRef(false);
+  const tempRef = useRef<{ value: number | null; at: number }>({ value: null, at: 0 });
   const recorderRef = useRef<TripRecorder | null>(null);
   if (recorderRef.current === null) {
     recorderRef.current = new TripRecorder((message) => setLastError(message));
   }
 
+  // Novo cliente (ligação inicial ou reconexão): recomeça sem o estado "mota desligada".
+  useEffect(() => {
+    elmRef.current = elm;
+    ignitionTrackerRef.current.reset();
+    ignitionOffRef.current = false;
+    setIgnitionOff(false);
+    tempRef.current = { value: null, at: 0 };
+  }, [elm]);
+
+  const pollDelayMs = useCallback(
+    () => (ignitionOffRef.current ? IGNITION_OFF_POLL_MS : POLL_INTERVAL_MS),
+    []
+  );
+
   const pollOnce = useCallback(async () => {
-    if (!elm || isBusyRef.current) return;
+    const client = elmRef.current;
+    if (!client || isBusyRef.current) return;
     isBusyRef.current = true;
 
     try {
       // Um timeout num PID deixa só esse campo a null (a amostra não se perde toda).
-      const query = (pid: string) => elm.queryPid(pid).catch(() => '');
+      const query = (pid: string) => client.queryPid(pid).catch(() => '');
       const rpmResponse = await query(OBD_PIDS.ENGINE_RPM);
       const speedResponse = await query(OBD_PIDS.VEHICLE_SPEED);
       const throttleResponse = await query(OBD_PIDS.THROTTLE_POSITION);
-      const tempResponse = await query(OBD_PIDS.ENGINE_COOLANT_TEMP);
+
+      if (Date.now() - tempRef.current.at >= TEMP_INTERVAL_MS) {
+        const tempResponse = await query(OBD_PIDS.ENGINE_COOLANT_TEMP);
+        tempRef.current = { value: parseEngineCoolantTemp(tempResponse), at: Date.now() };
+      }
 
       const sample: TelemetrySample = {
         t: Date.now(),
         rpm: parseEngineRpm(rpmResponse),
         speedKmh: parseVehicleSpeed(speedResponse),
         throttlePct: parseThrottlePosition(throttleResponse),
-        engineTempC: parseEngineCoolantTemp(tempResponse),
+        engineTempC: tempRef.current.value,
       };
+
+      const isOff = ignitionTrackerRef.current.record(sample.rpm !== null || sample.speedKmh !== null);
+      ignitionOffRef.current = isOff;
+      setIgnitionOff((previous) => (previous === isOff ? previous : isOff));
 
       setLatestSample(sample);
 
@@ -95,20 +133,25 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
     } finally {
       isBusyRef.current = false;
     }
-  }, [elm]);
+  }, []);
 
-  // Polling "leve" só para as gauges ao vivo quando não se está a gravar; para durante a
-  // gravação para não colidir com o loop do foreground service (o ELM327 só aceita um
-  // comando de cada vez).
+  // Ciclo "leve" só para as gauges ao vivo quando não se está a gravar; pára durante a gravação
+  // para não colidir com o ciclo do foreground service (o ELM327 só aceita um comando de cada vez).
   useEffect(() => {
     if (!elm || isRecording) return undefined;
 
-    const intervalId = setInterval(() => {
-      void pollOnce();
-    }, POLL_INTERVAL_MS);
+    let cancelled = false;
+    (async () => {
+      while (!cancelled) {
+        await pollOnce();
+        await sleep(pollDelayMs());
+      }
+    })();
 
-    return () => clearInterval(intervalId);
-  }, [elm, isRecording, pollOnce]);
+    return () => {
+      cancelled = true;
+    };
+  }, [elm, isRecording, pollOnce, pollDelayMs]);
 
   const startTripRecording = useCallback(
     async (motorcycleId: string) => {
@@ -124,7 +167,7 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
         await BackgroundService.start(async () => {
           while (BackgroundService.isRunning()) {
             await pollOnce();
-            await sleep(POLL_INTERVAL_MS);
+            await sleep(pollDelayMs());
           }
         }, RECORDING_SERVICE_OPTIONS);
       } catch (err) {
@@ -135,7 +178,7 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
         throw err;
       }
     },
-    [pollOnce]
+    [pollOnce, pollDelayMs]
   );
 
   const stopTripRecording = useCallback(async () => {
@@ -164,5 +207,13 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
     };
   }, []);
 
-  return { latestSample, isRecording, pointsRecorded, lastError, startTripRecording, stopTripRecording };
+  return {
+    latestSample,
+    isRecording,
+    pointsRecorded,
+    lastError,
+    ignitionOff,
+    startTripRecording,
+    stopTripRecording,
+  };
 }
