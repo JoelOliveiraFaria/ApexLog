@@ -1,87 +1,56 @@
 # ApexLog
 
-ApexLog turns a motorcycle's OBD-II port into a trip logger. Pair a Bluetooth ELM327 adapter with the mobile app, ride, and ApexLog records RPM, speed, throttle position, and engine temperature for the whole trip — then hand it off to a web dashboard for review.
+ApexLog turns a motorcycle's OBD-II port into a trip logger. Pair a Bluetooth ELM327 adapter with the Android app, ride, and ApexLog records RPM, speed, throttle position, and engine temperature for the whole trip. Everything runs on the phone: no server, no account, no internet.
 
 ## How it works
 
-1. **Pair** — the mobile app connects to an ELM327 BLE adapter plugged into the motorcycle's OBD-II port.
-2. **Ride** — while recording, it polls the bike's PIDs (RPM, speed, throttle, coolant temp) roughly every 150ms and buffers the samples. An Android foreground service keeps polling alive even with the screen locked, and batches are streamed to the API every few seconds so a dropped connection doesn't lose the whole ride.
-3. **Finish** — ending the trip closes it out on the backend, which aggregates max speed, average speed, and max RPM from the recorded points.
-4. **Review** — the web dashboard lists trips per motorcycle and renders the recorded telemetry as charts (speed, RPM, throttle, temperature over time) alongside the trip's summary stats.
+1. **Pair** — the app connects to an ELM327 BLE adapter plugged into the motorcycle's OBD-II port.
+2. **Ride** — while recording, it polls the bike's PIDs (RPM, speed, throttle, coolant temp) roughly every 150ms. An Android foreground service keeps polling alive even with the screen locked, and samples are written to the phone's SQLite database in batches every second, so a killed app loses at most about one second of data.
+3. **Finish** — ending the trip computes distance, max/average speed, max RPM and max engine temperature from the recorded samples. A failed PID read is stored as `null` (never `0`) and ignored by the statistics.
+4. **Recover** — a trip left open because the app was killed is closed automatically on the next launch, using the last recorded sample as its end.
 
-Users can also manage multiple motorcycles (make, model, year, nickname) and everything is scoped per-account behind JWT-authenticated login/registration.
+Motorcycles (make, model, year, nickname) are stored locally; the CFMOTO 450 SR is created on first launch.
 
 ## Architecture
 
-- **API** (`ApexLog/`) — ASP.NET Core Web API following Clean Architecture:
-  - `ApexLog.Domain` — entities (`User`, `Motorcycle`, `Trip`, `TelemetryPoint`)
-  - `ApexLog.Application` — services, DTOs, interfaces
-  - `ApexLog.Infrastructure` — EF Core `DbContext`, repositories, migrations (PostgreSQL)
-  - `ApexLog.API` — controllers (`Auth`, `Motorcycles`, `Trips`), JWT authentication, Swagger
-- **Mobile** (`mobile/`) — Expo / React Native app that pairs with an ELM327 BLE adapter, parses OBD PIDs, and logs trip telemetry
-- **Web** (`web/`) — React + Vite + Tailwind dashboard for authentication, motorcycle management, and trip/telemetry visualization (Recharts)
-- **Database** — PostgreSQL, run via Docker Compose
+Everything lives in `mobile/` (Expo / React Native, TypeScript):
+
+- `src/ble/` — ELM327 BLE client (characteristic discovery, one command at a time, timeouts)
+- `src/obd/` — PID definitions and response parsers
+- `src/hooks/useObdTelemetry.ts` — polling loop and foreground service
+- `src/recording/TripRecorder.ts` — buffers samples and writes them to SQLite every second
+- `src/db/` — SQLite connection and versioned migrations (`PRAGMA user_version`)
+- `src/data/` — repositories (trips, motorcycles, settings)
+- `src/domain/tripStats.ts` — pure trip statistics, unit tested
 
 ## Prerequisites
 
-- [.NET SDK](https://dotnet.microsoft.com/download) (8.0+)
 - [Node.js](https://nodejs.org/) (18+) and npm
-- [Docker](https://www.docker.com/) (for PostgreSQL)
-- [Expo Go](https://expo.dev/go) app or an Android/iOS emulator, for the mobile app
-- A physical ELM327 Bluetooth OBD-II adapter, to log real telemetry from a motorcycle
+- Android Studio / Android SDK, to build the development client (`expo-sqlite` and `react-native-ble-plx` are native modules, so Expo Go is not enough)
+- A physical ELM327 Bluetooth OBD-II adapter (developed against the Vgate iCar Pro BLE), to log real telemetry from a motorcycle
 
 ## Getting started
-
-### 1. Database
-
-Create a `.env` file in the repo root (see `docker-compose.yml` for the required variables):
-
-```env
-DB_USER=your_user
-DB_PASSWORD=your_password
-DB_NAME=apexlog_telemetry
-```
-
-Then start PostgreSQL:
-
-```bash
-docker compose up -d
-```
-
-### 2. API
-
-```bash
-cd ApexLog
-dotnet user-secrets set "Jwt:SigningKey" "<a-long-random-secret>" --project ApexLog.API
-dotnet user-secrets set "ConnectionStrings:PostgresConnection" "Host=localhost;Port=5432;Database=apexlog_telemetry;Username=your_user;Password=your_password" --project ApexLog.API
-dotnet ef database update --project ApexLog.Infrastructure --startup-project ApexLog.API
-dotnet run --project ApexLog.API
-```
-
-The API exposes Swagger UI at `/swagger` in development.
-
-### 3. Web dashboard
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-### 4. Mobile app
 
 ```bash
 cd mobile
 npm install
-npm start
+npm run android   # builds and installs on a USB-connected device
 ```
 
-Scan the QR code with Expo Go, or run `npm run android` / `npm run ios` for an emulator/device build. Bluetooth features require a physical device.
+Bluetooth features require a physical device. Run the tests and the type check with:
+
+```bash
+npm test
+npx tsc --noEmit
+```
+
+## Roadmap
+
+See `ApexLog - Plano de implementação.docx`. Phase 1 (local storage, no API) is done; next are automatic adapter connection, automatic trip recording, the final screens and release APK, and then the in-bike dashboard projection.
 
 ## Tech stack
 
-| Layer    | Stack |
-|----------|-------|
-| Backend  | ASP.NET Core, Entity Framework Core, PostgreSQL, JWT auth |
-| Web      | React, Vite, TypeScript, Tailwind CSS, Recharts |
-| Mobile   | Expo, React Native, react-native-ble-plx, react-native-background-actions |
+| Layer  | Stack |
+|--------|-------|
+| Mobile | Expo, React Native, TypeScript, react-native-ble-plx, react-native-background-actions, expo-sqlite |
+| Tests  | Jest, babel-preset-expo |

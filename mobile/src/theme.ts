@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { Appearance } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
+import { getSetting, setSetting } from './data/settingsRepository';
 
 export type ThemeName = 'light' | 'dark';
 
@@ -83,9 +83,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const stored = await SecureStore.getItemAsync(THEME_STORAGE_KEY);
-      if (stored === 'light' || stored === 'dark') {
-        setTheme(stored);
+      try {
+        const stored = await getSetting(THEME_STORAGE_KEY);
+        if (stored === 'light' || stored === 'dark') {
+          setTheme(stored);
+        }
+      } catch {
+        // Sem preferência guardada (ou BD indisponível): fica o tema do sistema.
       }
     })();
   }, []);
@@ -93,7 +97,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const toggleTheme = () => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
-      void SecureStore.setItemAsync(THEME_STORAGE_KEY, next);
+      void setSetting(THEME_STORAGE_KEY, next).catch(() => {});
       return next;
     });
   };

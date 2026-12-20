@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ActivityIndicator, StyleSheet } from 'react-native';
-import { createMotorcycle, fetchMotorcycles } from '../api/apexLogApi';
+import { createMotorcycle, listMotorcycles } from '../data/motorcycleRepository';
 import type { Motorcycle } from '../types/motorcycle';
 import { useTheme, type ColorPalette } from '../theme';
 
@@ -10,7 +10,7 @@ interface MotorcycleSelectorProps {
   disabled?: boolean;
 }
 
-/** Lista as motas do backend, deixa escolher qual está a usar, e permite registar uma nova. */
+/** Lista as motas guardadas no telemóvel, deixa escolher qual está a usar, e permite registar uma nova. */
 export function MotorcycleSelector({ selectedId, onSelect, disabled }: MotorcycleSelectorProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -30,7 +30,7 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
     setIsLoading(true);
     setError(null);
     try {
-      const result = await fetchMotorcycles();
+      const result = await listMotorcycles();
       setMotorcycles(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar motas.');
@@ -107,7 +107,7 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
     <View>
       {motorcycles.length === 0 && !isAdding && (
         <View style={styles.stateBox}>
-          <Text style={styles.errorText}>Ainda não tens nenhuma mota registada no ApexLog.</Text>
+          <Text style={styles.errorText}>Ainda não tens nenhuma mota registada.</Text>
         </View>
       )}
 

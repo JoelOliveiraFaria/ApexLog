@@ -42,7 +42,7 @@
           "bluetoothAlwaysPermission": "O ApexLog necessita de Bluetooth constante para registar a telemetria da sua mota."
         }
       ],
-      "expo-secure-store"
+      "expo-sqlite"
     ]
   }
 }

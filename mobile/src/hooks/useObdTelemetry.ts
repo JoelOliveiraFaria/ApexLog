@@ -8,12 +8,10 @@ import {
   parseThrottlePosition,
   parseVehicleSpeed,
 } from '../obd/pidParser';
-import { finishTrip, startTrip, uploadTelemetryBatch } from '../api/apexLogApi';
+import { TripRecorder } from '../recording/TripRecorder';
 import type { TelemetrySample } from '../types/telemetry';
 
 const POLL_INTERVAL_MS = 150;
-const BATCH_FLUSH_SIZE = 20;
-const BATCH_FLUSH_INTERVAL_MS = 5000;
 
 /**
  * Opções do foreground service Android usado durante a gravação: mantém o processo vivo
@@ -40,14 +38,14 @@ interface UseObdTelemetryResult {
   pointsRecorded: number;
   lastError: string | null;
   startTripRecording: (motorcycleId: string) => Promise<void>;
-  /** distanceKm é opcional: se omitida, o backend calcula-a a partir da velocidade OBD2. */
-  stopTripRecording: (distanceKm?: number) => Promise<void>;
+  /** Devolve o id da viagem fechada (ou null se não havia nenhuma a gravar). */
+  stopTripRecording: () => Promise<string | null>;
 }
 
 /**
- * Faz o polling contínuo dos PIDs OBD2 (RPM, velocidade, acelerador, temperatura),
- * mantém um buffer local de pontos e envia-os em lotes para a API durante a gravação
- * da viagem, para não perder dados caso a app feche a meio do percurso.
+ * Faz o polling contínuo dos PIDs OBD2 (RPM, velocidade, acelerador, temperatura) e, durante
+ * a gravação, entrega cada amostra ao `TripRecorder`, que a escreve no SQLite do telemóvel
+ * (sem rede nem API). Uma leitura falhada fica `null`, nunca 0.
  *
  * Fora da gravação, o polling corre num `setInterval` normal (só serve para as gauges ao
  * vivo, é dispensável se o Android o suspender). Durante a gravação, corre dentro de um
@@ -61,64 +59,43 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
 
   const isRecordingRef = useRef(false);
   const isBusyRef = useRef(false);
-  const tripIdRef = useRef<string | null>(null);
-  const pendingBatchRef = useRef<TelemetrySample[]>([]);
-  const lastFlushAtRef = useRef(0);
-
-  const flushBatch = useCallback(async () => {
-    const tripId = tripIdRef.current;
-    if (!tripId || pendingBatchRef.current.length === 0) return;
-
-    const batch = pendingBatchRef.current;
-    pendingBatchRef.current = [];
-
-    try {
-      await uploadTelemetryBatch(tripId, batch);
-    } catch (err) {
-      // Devolve os pontos ao início do buffer para nova tentativa no próximo flush
-      pendingBatchRef.current = [...batch, ...pendingBatchRef.current];
-      setLastError(err instanceof Error ? err.message : 'Falha ao enviar lote de telemetria.');
-    }
-  }, []);
+  const recorderRef = useRef<TripRecorder | null>(null);
+  if (recorderRef.current === null) {
+    recorderRef.current = new TripRecorder((message) => setLastError(message));
+  }
 
   const pollOnce = useCallback(async () => {
     if (!elm || isBusyRef.current) return;
     isBusyRef.current = true;
 
     try {
-      const rpmResponse = await elm.queryPid(OBD_PIDS.ENGINE_RPM);
-      const speedResponse = await elm.queryPid(OBD_PIDS.VEHICLE_SPEED);
-      const throttleResponse = await elm.queryPid(OBD_PIDS.THROTTLE_POSITION);
-      const tempResponse = await elm.queryPid(OBD_PIDS.ENGINE_COOLANT_TEMP);
+      // Um timeout num PID deixa só esse campo a null (a amostra não se perde toda).
+      const query = (pid: string) => elm.queryPid(pid).catch(() => '');
+      const rpmResponse = await query(OBD_PIDS.ENGINE_RPM);
+      const speedResponse = await query(OBD_PIDS.VEHICLE_SPEED);
+      const throttleResponse = await query(OBD_PIDS.THROTTLE_POSITION);
+      const tempResponse = await query(OBD_PIDS.ENGINE_COOLANT_TEMP);
 
       const sample: TelemetrySample = {
-        timestamp: new Date().toISOString(),
-        rpm: parseEngineRpm(rpmResponse) ?? 0,
-        speedKmh: parseVehicleSpeed(speedResponse) ?? 0,
-        throttlePosition: parseThrottlePosition(throttleResponse) ?? 0,
-        engineTempC: parseEngineCoolantTemp(tempResponse) ?? 0,
+        t: Date.now(),
+        rpm: parseEngineRpm(rpmResponse),
+        speedKmh: parseVehicleSpeed(speedResponse),
+        throttlePct: parseThrottlePosition(throttleResponse),
+        engineTempC: parseEngineCoolantTemp(tempResponse),
       };
 
       setLatestSample(sample);
 
       if (isRecordingRef.current) {
-        pendingBatchRef.current.push(sample);
+        recorderRef.current?.push(sample);
         setPointsRecorded((count) => count + 1);
-
-        const shouldFlushBySize = pendingBatchRef.current.length >= BATCH_FLUSH_SIZE;
-        const shouldFlushByTime = Date.now() - lastFlushAtRef.current >= BATCH_FLUSH_INTERVAL_MS;
-
-        if (shouldFlushBySize || shouldFlushByTime) {
-          lastFlushAtRef.current = Date.now();
-          void flushBatch();
-        }
       }
     } catch (err) {
       setLastError(err instanceof Error ? err.message : 'Falha na leitura de PIDs OBD2.');
     } finally {
       isBusyRef.current = false;
     }
-  }, [elm, flushBatch]);
+  }, [elm]);
 
   // Polling "leve" só para as gauges ao vivo quando não se está a gravar; para durante a
   // gravação para não colidir com o loop do foreground service (o ELM327 só aceita um
@@ -135,47 +112,54 @@ export function useObdTelemetry(elm: Elm327Client | null): UseObdTelemetryResult
 
   const startTripRecording = useCallback(
     async (motorcycleId: string) => {
+      const recorder = recorderRef.current!;
       setLastError(null);
-      const tripId = await startTrip({ motorcycleId, startTime: new Date().toISOString() });
+      await recorder.start(motorcycleId);
 
-      tripIdRef.current = tripId;
-      pendingBatchRef.current = [];
-      lastFlushAtRef.current = Date.now();
       setPointsRecorded(0);
       isRecordingRef.current = true;
       setIsRecording(true);
 
-      await BackgroundService.start(async () => {
-        while (BackgroundService.isRunning()) {
-          await pollOnce();
-          await sleep(POLL_INTERVAL_MS);
-        }
-      }, RECORDING_SERVICE_OPTIONS);
+      try {
+        await BackgroundService.start(async () => {
+          while (BackgroundService.isRunning()) {
+            await pollOnce();
+            await sleep(POLL_INTERVAL_MS);
+          }
+        }, RECORDING_SERVICE_OPTIONS);
+      } catch (err) {
+        // Sem foreground service não há gravação fiável: fecha a viagem acabada de abrir.
+        isRecordingRef.current = false;
+        setIsRecording(false);
+        await recorder.stop().catch(() => {});
+        throw err;
+      }
     },
     [pollOnce]
   );
 
-  const stopTripRecording = useCallback(
-    async (distanceKm?: number) => {
-      isRecordingRef.current = false;
-      setIsRecording(false);
+  const stopTripRecording = useCallback(async () => {
+    // Deixa de entregar amostras já, mas só passa a "parado" na UI depois de a viagem fechar:
+    // se o fecho falhar, o botão continua em "Finalizar" e dá para tentar de novo.
+    isRecordingRef.current = false;
 
+    try {
       await BackgroundService.stop();
-      await flushBatch();
+    } catch (err) {
+      console.log('Erro ao parar o foreground service:', err);
+    }
 
-      const tripId = tripIdRef.current;
-      if (tripId) {
-        await finishTrip(tripId, { endTime: new Date().toISOString(), distanceKm });
-      }
-      tripIdRef.current = null;
-    },
-    [flushBatch]
-  );
+    const tripId = await recorderRef.current!.stop();
+    setIsRecording(false);
+    return tripId;
+  }, []);
 
   useEffect(() => {
     return () => {
       if (isRecordingRef.current) {
         BackgroundService.stop().catch(() => {});
+        // Fecha também a viagem, para não ficar um recorder com timer vivo depois de a UI desmontar.
+        void recorderRef.current?.stop().catch(() => {});
       }
     };
   }, []);

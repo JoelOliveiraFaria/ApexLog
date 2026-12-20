@@ -12,21 +12,28 @@ import {
 } from 'react-native';
 import { BleManager, Device } from 'react-native-ble-plx';
 import { StatusBar } from 'expo-status-bar';
-import * as SecureStore from 'expo-secure-store';
 import { Elm327Client } from './src/ble/Elm327Client';
 import { useObdTelemetry } from './src/hooks/useObdTelemetry';
 import { MotorcycleSelector } from './src/components/MotorcycleSelector';
-import { AuthScreen } from './src/components/AuthScreen';
-import { AccountMenuButton } from './src/components/AccountMenuButton';
-import { ProfileScreen } from './src/components/ProfileScreen';
-import { setAuthToken, setUnauthorizedHandler, type AuthResponse } from './src/api/apexLogApi';
+import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
+import { listTrips, recoverOpenTrips } from './src/data/tripRepository';
 import type { Motorcycle } from './src/types/motorcycle';
+import type { Trip } from './src/types/trip';
 import { ThemeProvider, useTheme, type ColorPalette } from './src/theme';
 
 // Criar a instância global do gestor de Bluetooth
 const manager = new BleManager();
 
-const AUTH_TOKEN_STORAGE_KEY = 'apexlog_auth_token';
+function formatTripLine(trip: Trip): string {
+  const date = new Date(trip.startedAt).toLocaleString('pt-PT', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const minutes = trip.endedAt ? Math.round((trip.endedAt - trip.startedAt) / 60000) : 0;
+  return `${date} · ${minutes} min · ${trip.distanceKm.toFixed(1)} km · máx ${trip.maxSpeedKmh ?? '--'} km/h`;
+}
 
 export default function App() {
   return (
@@ -39,9 +46,9 @@ export default function App() {
 function AppContent() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [isAuthChecked, setIsAuthChecked] = useState(false);
-  const [userName, setUserName] = useState<string | null>(null);
-  const [showProfile, setShowProfile] = useState(false);
+  const [isDbReady, setIsDbReady] = useState(false);
+  const [trips, setTrips] = useState<Trip[]>([]);
+  const [isTogglingRecording, setIsTogglingRecording] = useState(false);
 
   const [isScanning, setIsScanning] = useState(false);
   const [devices, setDevices] = useState<Device[]>([]);
@@ -50,40 +57,30 @@ function AppContent() {
   const [isInitializingElm, setIsInitializingElm] = useState(false);
   const [selectedMotorcycle, setSelectedMotorcycle] = useState<Motorcycle | null>(null);
 
-  const handleLogout = async () => {
-    await SecureStore.deleteItemAsync(AUTH_TOKEN_STORAGE_KEY);
-    setAuthToken(null);
-    elmClient?.destroy();
-    setElmClient(null);
-    setConnectedDevice(null);
-    setSelectedMotorcycle(null);
-    setUserName(null);
+  const refreshTrips = async () => {
+    setTrips(await listTrips(10));
   };
 
-  // Se já houver um token guardado (sessão anterior), reidrata sem pedir login outra vez.
-  // Um 401 numa chamada futura (token expirado/inválido) força logout via este mesmo handler.
+  // Arranque: abre a BD (aplica migrações), fecha viagens que ficaram abertas (app morta a meio)
+  // e carrega a mota ativa. Tudo local, sem rede.
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      void handleLogout();
-    });
-
     (async () => {
-      const storedToken = await SecureStore.getItemAsync(AUTH_TOKEN_STORAGE_KEY);
-      if (storedToken) {
-        setAuthToken(storedToken);
-        setUserName('Utilizador');
+      try {
+        await recoverOpenTrips();
+        setSelectedMotorcycle(await getActiveMotorcycle());
+        await refreshTrips();
+      } catch (err) {
+        console.log('Erro ao iniciar a base de dados:', err);
+        alert('Falha ao abrir a base de dados local.');
+      } finally {
+        setIsDbReady(true);
       }
-      setIsAuthChecked(true);
     })();
-
-    return () => setUnauthorizedHandler(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleAuthenticated = async (auth: AuthResponse) => {
-    await SecureStore.setItemAsync(AUTH_TOKEN_STORAGE_KEY, auth.token);
-    setAuthToken(auth.token);
-    setUserName(auth.name);
+  const handleSelectMotorcycle = async (motorcycle: Motorcycle) => {
+    setSelectedMotorcycle(motorcycle);
+    await setActiveMotorcycle(motorcycle.id);
   };
 
   const {
@@ -212,50 +209,39 @@ function AppContent() {
   };
 
   const handleToggleRecording = async () => {
+    if (isTogglingRecording) return;
     if (!isRecording && !selectedMotorcycle) {
       alert('Escolhe primeiro qual mota estás a usar.');
       return;
     }
 
+    setIsTogglingRecording(true);
     try {
       if (isRecording) {
-        // distanceKm não é enviada: o backend calcula-a a partir da velocidade OBD2 registada.
         await stopTripRecording();
-        alert('Viagem finalizada e enviada para o ApexLog!');
+        await refreshTrips();
+        alert('Viagem guardada no telemóvel.');
       } else {
         await startTripRecording(selectedMotorcycle!.id);
       }
     } catch (err) {
       console.log('Erro ao alternar gravação:', err);
-      alert('Falha ao comunicar com a API do ApexLog.');
+      alert('Falha ao guardar a viagem no telemóvel.');
+    } finally {
+      setIsTogglingRecording(false);
     }
   };
 
-  // Ecrã 0: nada a mostrar enquanto se verifica se já existe uma sessão guardada
-  if (!isAuthChecked) {
-    return <View style={styles.container} />;
-  }
-
-  // Ecrã 1: login/registo — obrigatório antes de qualquer outra funcionalidade
-  if (!userName) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
-  }
-
-  // Ecrã de Perfil — sobrepõe-se a qualquer outro ecrã enquanto ativo
-  if (showProfile) {
+  // Ecrã 0: nada a mostrar enquanto a base de dados abre e recupera viagens abertas
+  if (!isDbReady) {
     return (
-      <ProfileScreen
-        onBack={() => setShowProfile(false)}
-        onNavigateToMotorcycles={() => {
-          setShowProfile(false);
-          setSelectedMotorcycle(null);
-        }}
-        onLogout={handleLogout}
-      />
+      <View style={styles.container}>
+        <ActivityIndicator color="#10b981" />
+      </View>
     );
   }
 
-  // Ecrã 2: escolher (ou criar) a mota antes de sequer procurar o OBD2
+  // Ecrã 1: escolher (ou criar) a mota antes de sequer procurar o OBD2
   if (!selectedMotorcycle) {
     return (
       <View style={styles.container}>
@@ -266,9 +252,7 @@ function AppContent() {
           <Text style={styles.description}>Escolhe a mota que vais usar nesta viagem</Text>
         </View>
 
-        <MotorcycleSelector selectedId={null} onSelect={setSelectedMotorcycle} />
-
-        <AccountMenuButton onPress={() => setShowProfile(true)} />
+        <MotorcycleSelector selectedId={null} onSelect={handleSelectMotorcycle} />
       </View>
     );
   }
@@ -278,7 +262,6 @@ function AppContent() {
     return (
       <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 60 }}>
         <StatusBar style={colors.statusBarStyle} />
-        <AccountMenuButton onPress={() => setShowProfile(true)} />
 
         <View style={styles.header}>
           <Text style={styles.title}>APEXLOG <Text style={styles.subtitle}>TELEMETRIA</Text></Text>
@@ -309,7 +292,7 @@ function AppContent() {
           </View>
           <View style={styles.gaugeCard}>
             <Text style={styles.gaugeLabel}>Acelerador</Text>
-            <Text style={styles.gaugeValue}>{latestSample?.throttlePosition ?? '--'} <Text style={styles.gaugeUnit}>%</Text></Text>
+            <Text style={styles.gaugeValue}>{latestSample?.throttlePct ?? '--'} <Text style={styles.gaugeUnit}>%</Text></Text>
           </View>
           <View style={styles.gaugeCard}>
             <Text style={styles.gaugeLabel}>Temp. Motor</Text>
@@ -325,15 +308,19 @@ function AppContent() {
         </View>
 
         <TouchableOpacity
-          style={[styles.button, isRecording && styles.buttonStop]}
+          style={[styles.button, isRecording && styles.buttonStop, isTogglingRecording && styles.buttonDisabled]}
           onPress={handleToggleRecording}
+          disabled={isTogglingRecording}
         >
           <Text style={styles.buttonText}>{isRecording ? 'Finalizar Viagem' : 'Iniciar Gravação'}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.linkButton} onPress={disconnect}>
-          <Text style={styles.linkButtonText}>Desligar do adaptador</Text>
-        </TouchableOpacity>
+        {/* Não se pode desligar o adaptador a meio de uma gravação: finaliza a viagem primeiro. */}
+        {!isRecording && (
+          <TouchableOpacity style={styles.linkButton} onPress={disconnect}>
+            <Text style={styles.linkButtonText}>Desligar do adaptador</Text>
+          </TouchableOpacity>
+        )}
       </ScrollView>
     );
   }
@@ -341,7 +328,6 @@ function AppContent() {
   return (
     <View style={styles.container}>
       <StatusBar style={colors.statusBarStyle} />
-      <AccountMenuButton onPress={() => setShowProfile(true)} />
 
       {/* Cabeçalho */}
       <View style={styles.header}>
@@ -366,6 +352,18 @@ function AppContent() {
           {isInitializingElm ? 'A INICIALIZAR PROTOCOLO ELM327...' : 'DESCONECTADO'}
         </Text>
       </View>
+
+      {/* Últimas viagens guardadas no telemóvel */}
+      {trips.length > 0 && (
+        <View style={styles.statusBox}>
+          <Text style={styles.statusLabel}>Últimas viagens</Text>
+          {trips.slice(0, 3).map((trip) => (
+            <Text key={trip.id} style={styles.tripText}>
+              {formatTripLine(trip)}
+            </Text>
+          ))}
+        </View>
+      )}
 
       {/* Botão de Ação */}
       <TouchableOpacity
@@ -572,6 +570,11 @@ const createStyles = (colors: ColorPalette) =>
       color: colors.accent,
       fontWeight: 'bold',
       fontSize: 14,
+    },
+    tripText: {
+      color: colors.textSecondary,
+      fontSize: 13,
+      marginTop: 6,
     },
     emptyText: {
       color: colors.placeholder,
