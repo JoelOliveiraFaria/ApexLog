@@ -22,6 +22,16 @@ export function formatClock(ms: number): string {
   return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
+/** "20/12" (dia e mês, no formato português). */
+export function formatDay(timestampMs: number): string {
+  return new Date(timestampMs).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' });
+}
+
+/** "14:05" (hora e minutos, 24 horas). */
+export function formatTimeOfDay(timestampMs: number): string {
+  return new Date(timestampMs).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
 /** "20/12 14:05" (dia/mês e hora, no formato português). */
 export function formatDateTime(timestampMs: number): string {
   return new Date(timestampMs).toLocaleString('pt-PT', {

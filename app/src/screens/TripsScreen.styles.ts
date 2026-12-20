@@ -1,66 +1,82 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from '../theme';
+import { fonts, size, space, type ColorPalette } from '../theme';
 
 export const createStyles = (colors: ColorPalette) =>
   StyleSheet.create({
     header: {
-      marginBottom: 16,
+      marginBottom: space.lg,
     },
     title: {
-      fontSize: 26,
-      fontWeight: 'bold',
-      color: colors.textPrimary,
-      letterSpacing: 1,
+      fontFamily: fonts.heavy,
+      fontSize: size.display,
+      color: colors.ink,
     },
     subtitle: {
-      color: colors.accent,
+      fontFamily: fonts.medium,
+      fontSize: size.small,
+      color: colors.muted,
+      marginTop: space.xs,
     },
-    description: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      marginTop: 4,
+    item: {
+      marginBottom: space.md,
     },
-    list: {
-      paddingBottom: 16,
-    },
-    card: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      marginBottom: 12,
-    },
-    cardDate: {
-      color: colors.textPrimary,
-      fontSize: 16,
-      fontWeight: 'bold',
-    },
-    cardStats: {
+    row: {
       flexDirection: 'row',
-      justifyContent: 'space-between',
-      marginTop: 10,
+      alignItems: 'center',
     },
-    stat: {
-      flex: 1,
+    colWhen: {
+      flex: 10,
     },
-    statLabel: {
-      color: colors.textMuted,
-      fontSize: 10,
-      fontWeight: '600',
-      textTransform: 'uppercase',
+    colDistance: {
+      flex: 13,
     },
-    statValue: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      fontWeight: '600',
-      marginTop: 2,
+    colRest: {
+      flex: 12,
+      alignItems: 'flex-end',
     },
-    empty: {
-      color: colors.placeholder,
-      textAlign: 'center',
-      marginTop: 60,
-      fontSize: 14,
-      paddingHorizontal: 20,
+    day: {
+      fontFamily: fonts.heavy,
+      fontSize: size.title,
+      color: colors.ink,
+    },
+    time: {
+      fontFamily: fonts.regular,
+      fontSize: size.caption,
+      color: colors.muted,
+      marginTop: space.xs,
+    },
+    distance: {
+      fontFamily: fonts.heavy,
+      fontSize: size.display,
+      color: colors.accent,
+      fontVariant: ['tabular-nums'],
+    },
+    distanceUnit: {
+      fontFamily: fonts.bold,
+      fontSize: size.small,
+      color: colors.muted,
+    },
+    duration: {
+      fontFamily: fonts.bold,
+      fontSize: size.small,
+      color: colors.ink,
+    },
+    top: {
+      fontFamily: fonts.regular,
+      fontSize: size.caption,
+      color: colors.muted,
+      marginTop: space.xs,
+    },
+    emptyTitle: {
+      fontFamily: fonts.heavy,
+      fontSize: size.display,
+      color: colors.ink,
+    },
+    emptyBody: {
+      fontFamily: fonts.regular,
+      fontSize: size.body,
+      lineHeight: size.body + space.sm,
+      color: colors.inkSoft,
+      marginTop: space.sm,
     },
   });

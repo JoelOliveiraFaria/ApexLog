@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import { Button } from '../components/Button';
+import { Glass } from '../components/Glass';
 import { LineChart } from '../components/LineChart';
 import { Screen } from '../components/Screen';
 import { deleteTrip, getSamples, getTrip } from '../data/tripRepository';
@@ -98,7 +100,7 @@ export function TripDetailScreen({ tripId, onBack, onDeleted, onReplay }: TripDe
   };
 
   const handleDelete = () => {
-    Alert.alert('Apagar viagem', 'Esta viagem e todos os seus dados vão ser apagados do telemóvel.', [
+    Alert.alert('Apagar viagem', 'Esta viagem e todas as suas leituras vão ser apagadas do telemóvel.', [
       { text: 'Cancelar', style: 'cancel' },
       {
         text: 'Apagar',
@@ -117,78 +119,95 @@ export function TripDetailScreen({ tripId, onBack, onDeleted, onReplay }: TripDe
 
   return (
     <Screen>
-      <TouchableOpacity style={styles.backButton} onPress={onBack}>
-        <Text style={styles.backText}>← Viagens</Text>
-      </TouchableOpacity>
+      <View style={styles.back}>
+        <Button label="Voltar às viagens" variant="glass" onPress={onBack} />
+      </View>
 
-      {loading && <ActivityIndicator color={colors.accent} style={styles.loading} />}
-      {error && <Text style={styles.errorText}>{error}</Text>}
+      {loading && (
+        <Glass>
+          <View style={styles.loading}>
+            <ActivityIndicator color={colors.accent} />
+            <Text style={styles.loadingText}>A carregar a viagem.</Text>
+          </View>
+        </Glass>
+      )}
+
+      {error && (
+        <Glass variant="tile">
+          <Text style={styles.errorText}>{error}</Text>
+        </Glass>
+      )}
 
       {trip && (
         <>
-          <Text style={styles.title}>{formatDateTime(trip.startedAt)}</Text>
-          <Text style={styles.description}>{samples.length} leituras guardadas</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            {formatDateTime(trip.startedAt)}
+          </Text>
+          <Text style={styles.subtitle}>{samples.length} leituras guardadas</Text>
 
-          <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Duração</Text>
-              <Text style={styles.statValue}>
-                {trip.endedAt ? formatDuration(trip.endedAt - trip.startedAt) : '--'}
-              </Text>
+          <Glass>
+            <View style={styles.figureRow}>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>Duração</Text>
+                <Text style={styles.figureValue}>
+                  {trip.endedAt ? formatDuration(trip.endedAt - trip.startedAt) : '--'}
+                </Text>
+              </View>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>Distância</Text>
+                <Text style={styles.figureValue}>
+                  {formatDistance(trip.distanceKm, units)}
+                  <Text style={styles.figureUnit}> {distanceUnit(units)}</Text>
+                </Text>
+              </View>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Distância</Text>
-              <Text style={styles.statValue}>
-                {formatDistance(trip.distanceKm, units)} {distanceUnit(units)}
-              </Text>
+            <View style={[styles.figureRow, styles.figureRowRule]}>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>Velocidade máxima</Text>
+                <Text style={styles.figureValue}>
+                  {formatSpeed(trip.maxSpeedKmh, units)}
+                  <Text style={styles.figureUnit}> {speedUnit(units)}</Text>
+                </Text>
+              </View>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>Velocidade média</Text>
+                <Text style={styles.figureValue}>
+                  {formatSpeed(trip.avgSpeedKmh, units)}
+                  <Text style={styles.figureUnit}> {speedUnit(units)}</Text>
+                </Text>
+              </View>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Velocidade máx.</Text>
-              <Text style={styles.statValue}>
-                {formatSpeed(trip.maxSpeedKmh, units)} {speedUnit(units)}
-              </Text>
+            <View style={[styles.figureRow, styles.figureRowRule]}>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>RPM máximo</Text>
+                <Text style={styles.figureValue}>{trip.maxRpm === null ? '--' : Math.round(trip.maxRpm)}</Text>
+              </View>
+              <View style={styles.figureCell}>
+                <Text style={styles.figureLabel}>Motor, máximo</Text>
+                <Text style={styles.figureValue}>
+                  {formatTemperature(trip.maxEngineTempC, units)}
+                  <Text style={styles.figureUnit}> {temperatureUnit(units)}</Text>
+                </Text>
+              </View>
             </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Velocidade média</Text>
-              <Text style={styles.statValue}>
-                {formatSpeed(trip.avgSpeedKmh, units)} {speedUnit(units)}
-              </Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>RPM máx.</Text>
-              <Text style={styles.statValue}>{trip.maxRpm === null ? '--' : Math.round(trip.maxRpm)}</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statLabel}>Temp. motor máx.</Text>
-              <Text style={styles.statValue}>
-                {formatTemperature(trip.maxEngineTempC, units)} {temperatureUnit(units)}
-              </Text>
-            </View>
+          </Glass>
+
+          <View style={styles.charts}>
+            <LineChart title="Velocidade" unit={speedUnit(units)} points={charts.speed} tone="accent" />
+            <LineChart title="Rotações por minuto" unit="rpm" points={charts.rpm} tone="live" />
+            <LineChart title="Acelerador" unit="%" points={charts.throttle} tone="ink" />
+            <LineChart title="Temperatura do motor" unit={temperatureUnit(units)} points={charts.temp} tone="ink" />
           </View>
 
-          <LineChart title="Velocidade" unit={speedUnit(units)} points={charts.speed} color={colors.accent} />
-          <LineChart title="RPM" unit="rpm" points={charts.rpm} color="#f59e0b" />
-          <LineChart title="Acelerador" unit="%" points={charts.throttle} color="#38bdf8" />
-          <LineChart title="Temperatura do motor" unit={temperatureUnit(units)} points={charts.temp} color="#f87171" />
-
           <View style={styles.actions}>
-            <TouchableOpacity
-              style={[styles.button, exporting && styles.buttonDisabled]}
-              onPress={handleExport}
-              disabled={exporting}
-            >
-              <Text style={styles.buttonText}>{exporting ? 'A exportar...' : 'Exportar CSV'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.secondaryButton}
-              onPress={() => onReplay(samples)}
+            <Button label={exporting ? 'A exportar' : 'Exportar CSV'} disabled={exporting} onPress={handleExport} />
+            <Button
+              label="Reproduzir no ecrã Ao vivo"
+              variant="glass"
               disabled={samples.length === 0}
-            >
-              <Text style={styles.secondaryButtonText}>Reproduzir no ecrã Ao vivo</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.deleteButton} onPress={handleDelete}>
-              <Text style={styles.deleteButtonText}>Apagar viagem</Text>
-            </TouchableOpacity>
+              onPress={() => onReplay(samples)}
+            />
+            <Button label="Apagar viagem" variant="glass" onPress={handleDelete} />
           </View>
         </>
       )}

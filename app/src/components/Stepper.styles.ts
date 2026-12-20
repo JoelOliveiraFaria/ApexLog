@@ -1,5 +1,5 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from '../theme';
+import { fonts, radius, rule, size, space, type ColorPalette } from '../theme';
 
 export const createStyles = (colors: ColorPalette) =>
   StyleSheet.create({
@@ -7,42 +7,43 @@ export const createStyles = (colors: ColorPalette) =>
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'space-between',
-      paddingVertical: 8,
+      paddingVertical: space.sm,
     },
     label: {
-      color: colors.textPrimary,
-      fontSize: 14,
+      fontFamily: fonts.medium,
+      fontSize: size.small,
+      color: colors.inkSoft,
       flexShrink: 1,
-      paddingRight: 12,
+      paddingRight: space.md,
     },
     controls: {
       flexDirection: 'row',
       alignItems: 'center',
     },
     button: {
-      width: 36,
-      height: 36,
-      borderRadius: 10,
-      borderWidth: 1,
-      borderColor: colors.border,
+      width: 44,
+      height: 44,
+      borderRadius: radius.pill,
+      borderWidth: rule.hair,
+      borderColor: colors.glassBorder,
+      backgroundColor: colors.glassStrong,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.input,
     },
     buttonDisabled: {
-      opacity: 0.35,
+      opacity: 0.4,
     },
     buttonText: {
-      color: colors.textPrimary,
-      fontSize: 20,
-      fontWeight: '600',
-      lineHeight: 22,
+      fontFamily: fonts.bold,
+      fontSize: size.head,
+      color: colors.ink,
+      lineHeight: size.head + space.xs,
     },
     value: {
-      color: colors.textPrimary,
-      fontSize: 15,
-      fontWeight: '700',
-      minWidth: 74,
+      fontFamily: fonts.heavy,
+      fontSize: size.title,
+      color: colors.ink,
+      minWidth: 92,
       textAlign: 'center',
     },
   });

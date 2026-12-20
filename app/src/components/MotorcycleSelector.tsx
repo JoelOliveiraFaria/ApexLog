@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { createMotorcycle, listMotorcycles } from '../data/motorcycleRepository';
 import type { Motorcycle } from '../types/motorcycle';
 import { useTheme } from '../theme';
+import { Button } from './Button';
 import { createStyles } from './MotorcycleSelector.styles';
 
 interface MotorcycleSelectorProps {
@@ -34,7 +35,7 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
       const result = await listMotorcycles();
       setMotorcycles(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao carregar motas.');
+      setError(err instanceof Error ? err.message : 'Falha ao carregar as motas.');
     } finally {
       setIsLoading(false);
     }
@@ -87,8 +88,8 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
   if (isLoading) {
     return (
       <View style={styles.stateBox}>
-        <ActivityIndicator color="#10b981" />
-        <Text style={styles.stateText}>A carregar motas...</Text>
+        <ActivityIndicator color={colors.accent} />
+        <Text style={styles.stateText}>A carregar as motas.</Text>
       </View>
     );
   }
@@ -97,9 +98,7 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
     return (
       <View style={styles.stateBox}>
         <Text style={styles.errorText}>{error}</Text>
-        <TouchableOpacity onPress={loadMotorcycles} style={styles.retryButton}>
-          <Text style={styles.retryButtonText}>Tentar novamente</Text>
-        </TouchableOpacity>
+        <Button label="Tentar novamente" variant="glass" onPress={loadMotorcycles} />
       </View>
     );
   }
@@ -108,50 +107,54 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
     <View>
       {motorcycles.length === 0 && !isAdding && (
         <View style={styles.stateBox}>
-          <Text style={styles.errorText}>Ainda não tens nenhuma mota registada.</Text>
+          <Text style={styles.stateText}>Ainda não tens nenhuma mota registada.</Text>
         </View>
       )}
 
-      {motorcycles.map((motorcycle) => {
+      {motorcycles.map((motorcycle, index) => {
         const isSelected = motorcycle.id === selectedId;
         return (
-          <TouchableOpacity
+          <Pressable
             key={motorcycle.id}
-            style={[styles.card, isSelected && styles.cardSelected]}
-            onPress={() => onSelect(motorcycle)}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: isSelected, disabled: !!disabled }}
             disabled={disabled}
+            onPress={() => onSelect(motorcycle)}
+            style={[styles.row, index > 0 && styles.rowSpaced, isSelected && styles.rowSelected]}
           >
             <View>
               <Text style={styles.nickname}>{motorcycle.nickname || `${motorcycle.make} ${motorcycle.model}`}</Text>
-              <Text style={styles.details}>{motorcycle.make} {motorcycle.model} · {motorcycle.year}</Text>
+              <Text style={styles.details}>
+                {motorcycle.make} {motorcycle.model}, {motorcycle.year}
+              </Text>
             </View>
-            {isSelected && <Text style={styles.checkmark}>✓</Text>}
-          </TouchableOpacity>
+            {isSelected && <Text style={styles.active}>Ativa</Text>}
+          </Pressable>
         );
       })}
 
       {isAdding ? (
-        <View style={styles.addForm}>
+        <View style={styles.form}>
           <TextInput
             style={styles.input}
             value={make}
             onChangeText={setMake}
             placeholder="Marca (ex: CFMOTO)"
-            placeholderTextColor={colors.placeholder}
+            placeholderTextColor={colors.muted}
           />
           <TextInput
             style={styles.input}
             value={model}
             onChangeText={setModel}
-            placeholder="Modelo (ex: 450SR)"
-            placeholderTextColor={colors.placeholder}
+            placeholder="Modelo (ex: 450 SR)"
+            placeholderTextColor={colors.muted}
           />
           <TextInput
             style={styles.input}
             value={year}
             onChangeText={setYear}
             placeholder="Ano (ex: 2024)"
-            placeholderTextColor={colors.placeholder}
+            placeholderTextColor={colors.muted}
             keyboardType="numeric"
           />
           <TextInput
@@ -159,31 +162,32 @@ export function MotorcycleSelector({ selectedId, onSelect, disabled }: Motorcycl
             value={nickname}
             onChangeText={setNickname}
             placeholder="Alcunha (opcional)"
-            placeholderTextColor={colors.placeholder}
+            placeholderTextColor={colors.muted}
           />
 
           {saveError && <Text style={styles.errorText}>{saveError}</Text>}
 
-          <View style={styles.addFormActions}>
-            <TouchableOpacity
-              style={styles.cancelButton}
-              onPress={() => {
-                setIsAdding(false);
-                resetForm();
-              }}
-              disabled={isSaving}
-            >
-              <Text style={styles.cancelButtonText}>Cancelar</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.saveButton} onPress={handleSave} disabled={isSaving}>
-              {isSaving ? <ActivityIndicator color="#ffffff" /> : <Text style={styles.saveButtonText}>Guardar</Text>}
-            </TouchableOpacity>
+          <View style={styles.actions}>
+            <View style={styles.action}>
+              <Button
+                label="Cancelar"
+                variant="glass"
+                disabled={isSaving}
+                onPress={() => {
+                  setIsAdding(false);
+                  resetForm();
+                }}
+              />
+            </View>
+            <View style={styles.action}>
+              <Button label={isSaving ? 'A guardar' : 'Guardar'} disabled={isSaving} onPress={handleSave} />
+            </View>
           </View>
         </View>
       ) : (
-        <TouchableOpacity style={styles.addButton} onPress={() => setIsAdding(true)} disabled={disabled}>
-          <Text style={styles.addButtonText}>+ Adicionar mota</Text>
-        </TouchableOpacity>
+        <View style={styles.add}>
+          <Button label="Adicionar mota" variant="glass" disabled={disabled} onPress={() => setIsAdding(true)} />
+        </View>
       )}
     </View>
   );

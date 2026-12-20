@@ -1,5 +1,5 @@
 import { downsample } from '../downsample';
-import { formatClock, formatDuration } from '../format';
+import { formatClock, formatDay, formatDuration, formatTimeOfDay } from '../format';
 import { csvFileName, samplesToCsv } from '../exportCsv';
 import { convertDistance, convertSpeed, convertTemperature, formatSpeed, formatTemperature } from '../units';
 import { DEFAULT_SETTINGS, parseSettings, serializeSetting } from '../appSettings';
@@ -45,6 +45,12 @@ describe('format', () => {
     expect(formatDuration(12 * 60_000)).toBe('12 min');
     expect(formatDuration(65 * 60_000)).toBe('1 h 05 min');
     expect(formatDuration(-5)).toBe('0 s');
+  });
+
+  it('formatDay e formatTimeOfDay têm o formato dia/mês e hh:mm', () => {
+    const t = new Date(2026, 11, 20, 14, 5).getTime();
+    expect(formatDay(t)).toBe('20/12');
+    expect(formatTimeOfDay(t)).toBe('14:05');
   });
 
   it('formatClock', () => {

@@ -1,72 +1,41 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from '../theme';
+import { fonts, size, space, type ColorPalette } from '../theme';
 
 export const createStyles = (colors: ColorPalette) =>
   StyleSheet.create({
     header: {
-      marginBottom: 16,
+      marginBottom: space.lg,
     },
     title: {
-      fontSize: 26,
-      fontWeight: 'bold',
-      color: colors.textPrimary,
-      letterSpacing: 1,
+      fontFamily: fonts.heavy,
+      fontSize: size.display,
+      color: colors.ink,
     },
-    subtitle: {
-      color: colors.accent,
+    group: {
+      marginBottom: space.md,
     },
-    section: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 16,
-      marginBottom: 14,
-    },
-    sectionTitle: {
-      color: colors.textMuted,
-      fontSize: 12,
-      fontWeight: '600',
-      textTransform: 'uppercase',
-      marginBottom: 8,
+    groupTitle: {
+      fontFamily: fonts.heavy,
+      fontSize: size.title,
+      color: colors.ink,
+      marginBottom: space.md,
     },
     value: {
-      color: colors.textPrimary,
-      fontSize: 15,
-      fontWeight: '600',
+      fontFamily: fonts.bold,
+      fontSize: size.body,
+      color: colors.ink,
     },
     hint: {
-      color: colors.textMuted,
-      fontSize: 12,
-      marginTop: 4,
+      fontFamily: fonts.regular,
+      fontSize: size.small,
+      lineHeight: size.small + space.sm,
+      color: colors.muted,
+      marginTop: space.sm,
     },
-    row: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingVertical: 6,
+    field: {
+      marginBottom: space.sm,
     },
-    rowLabel: {
-      color: colors.textPrimary,
-      fontSize: 14,
-      flexShrink: 1,
-      paddingRight: 12,
-    },
-    dangerButton: {
-      borderWidth: 1,
-      borderColor: colors.dangerBorder,
-      backgroundColor: colors.dangerBg,
-      borderRadius: 14,
-      paddingVertical: 12,
-      alignItems: 'center',
-      marginTop: 10,
-    },
-    dangerButtonText: {
-      color: colors.danger,
-      fontSize: 14,
-      fontWeight: '600',
-    },
-    disabled: {
-      opacity: 0.4,
+    action: {
+      marginTop: space.md,
     },
   });

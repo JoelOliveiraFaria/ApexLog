@@ -1,7 +1,8 @@
 import React, { useMemo } from 'react';
-import { FlatList, Text, TouchableOpacity, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
+import { Glass } from '../components/Glass';
 import { Screen } from '../components/Screen';
-import { formatDateTime, formatDuration } from '../domain/format';
+import { formatDay, formatDuration, formatTimeOfDay } from '../domain/format';
 import { distanceUnit, formatDistance, formatSpeed, speedUnit } from '../domain/units';
 import { useSettings } from '../settings/SettingsContext';
 import { useTheme } from '../theme';
@@ -13,6 +14,7 @@ interface TripsScreenProps {
   onOpen: (tripId: string) => void;
 }
 
+/** As viagens, uma peça de vidro por viagem, com a distância em destaque. */
 export function TripsScreen({ trips, onOpen }: TripsScreenProps) {
   const { colors } = useTheme();
   const { settings } = useSettings();
@@ -20,49 +22,54 @@ export function TripsScreen({ trips, onOpen }: TripsScreenProps) {
   const units = settings.units;
 
   return (
-    <Screen scroll={false}>
+    <Screen>
       <View style={styles.header}>
-        <Text style={styles.title}>
-          APEXLOG <Text style={styles.subtitle}>VIAGENS</Text>
+        <Text style={styles.title} accessibilityRole="header">
+          Viagens
         </Text>
-        <Text style={styles.description}>As tuas viagens, guardadas no telemóvel</Text>
+        <Text style={styles.subtitle}>Guardadas neste telemóvel</Text>
       </View>
 
-      <FlatList
-        data={trips}
-        keyExtractor={(trip) => trip.id}
-        contentContainerStyle={styles.list}
-        ListEmptyComponent={
-          <Text style={styles.empty}>
-            Ainda não há viagens. Liga a mota e arranca: a gravação começa sozinha.
-          </Text>
-        }
-        renderItem={({ item: trip }) => (
-          <TouchableOpacity style={styles.card} onPress={() => onOpen(trip.id)}>
-            <Text style={styles.cardDate}>{formatDateTime(trip.startedAt)}</Text>
-            <View style={styles.cardStats}>
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>Duração</Text>
-                <Text style={styles.statValue}>
-                  {trip.endedAt ? formatDuration(trip.endedAt - trip.startedAt) : '--'}
-                </Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>Distância</Text>
-                <Text style={styles.statValue}>
-                  {formatDistance(trip.distanceKm, units)} {distanceUnit(units)}
-                </Text>
-              </View>
-              <View style={styles.stat}>
-                <Text style={styles.statLabel}>Máx.</Text>
-                <Text style={styles.statValue}>
-                  {formatSpeed(trip.maxSpeedKmh, units)} {speedUnit(units)}
-                </Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-        )}
-      />
+      {trips.length === 0 ? (
+        <Glass>
+          <Text style={styles.emptyTitle}>Sem viagens</Text>
+          <Text style={styles.emptyBody}>Liga a mota e arranca. A gravação começa sozinha.</Text>
+        </Glass>
+      ) : (
+        trips.map((trip) => {
+          const distance = `${formatDistance(trip.distanceKm, units)} ${distanceUnit(units)}`;
+          const duration = trip.endedAt ? formatDuration(trip.endedAt - trip.startedAt) : '--';
+          const top = `${formatSpeed(trip.maxSpeedKmh, units)} ${speedUnit(units)}`;
+          return (
+            <Pressable
+              key={trip.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Viagem de ${formatDay(trip.startedAt)} às ${formatTimeOfDay(trip.startedAt)}, ${distance}, ${duration}`}
+              onPress={() => onOpen(trip.id)}
+              style={styles.item}
+            >
+              <Glass variant="flat">
+                <View style={styles.row}>
+                  <View style={styles.colWhen}>
+                    <Text style={styles.day}>{formatDay(trip.startedAt)}</Text>
+                    <Text style={styles.time}>{formatTimeOfDay(trip.startedAt)}</Text>
+                  </View>
+                  <View style={styles.colDistance}>
+                    <Text style={styles.distance}>
+                      {formatDistance(trip.distanceKm, units)}
+                      <Text style={styles.distanceUnit}> {distanceUnit(units)}</Text>
+                    </Text>
+                  </View>
+                  <View style={styles.colRest}>
+                    <Text style={styles.duration}>{duration}</Text>
+                    <Text style={styles.top}>máx {top}</Text>
+                  </View>
+                </View>
+              </Glass>
+            </Pressable>
+          );
+        })
+      )}
     </Screen>
   );
 }

@@ -1,15 +1,14 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from '../theme';
+import { TAB_BAR_CLEARANCE, space } from '../theme';
 
-export const createStyles = (colors: ColorPalette, topInset: number) =>
+export const createStyles = (topInset: number, bottomInset: number) =>
   StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: colors.background,
-      paddingTop: topInset + 16,
-      paddingHorizontal: 20,
+      paddingTop: topInset + space.lg,
+      paddingHorizontal: space.lg,
     },
     content: {
-      paddingBottom: 24,
+      paddingBottom: TAB_BAR_CLEARANCE + bottomInset,
     },
   });

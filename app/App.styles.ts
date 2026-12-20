@@ -1,11 +1,13 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from './src/theme';
+import { fonts, size, space, type ColorPalette } from './src/theme';
 
 export const createStyles = (colors: ColorPalette) =>
   StyleSheet.create({
     root: {
       flex: 1,
-      backgroundColor: colors.background,
+    },
+    target: {
+      flex: 1,
     },
     content: {
       flex: 1,
@@ -14,23 +16,19 @@ export const createStyles = (colors: ColorPalette) =>
       flex: 1,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: colors.background,
     },
     header: {
-      marginBottom: 20,
+      marginBottom: space.lg,
     },
     title: {
-      fontSize: 26,
-      fontWeight: 'bold',
-      color: colors.textPrimary,
-      letterSpacing: 1,
-    },
-    subtitle: {
-      color: colors.accent,
+      fontFamily: fonts.heavy,
+      fontSize: size.display,
+      color: colors.ink,
     },
     description: {
-      color: colors.textSecondary,
-      fontSize: 14,
-      marginTop: 4,
+      fontFamily: fonts.medium,
+      fontSize: size.small,
+      color: colors.muted,
+      marginTop: space.xs,
     },
   });

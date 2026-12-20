@@ -1,49 +1,46 @@
 import { StyleSheet } from 'react-native';
-import type { ColorPalette } from '../theme';
+import { fonts, size, space, type ColorPalette } from '../theme';
+
+export const PLOT_HEIGHT = 120;
 
 export const createStyles = (colors: ColorPalette) =>
   StyleSheet.create({
-    container: {
-      backgroundColor: colors.card,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 16,
-      padding: 14,
-      marginBottom: 12,
+    wrap: {
+      marginBottom: space.md,
     },
     header: {
       flexDirection: 'row',
       justifyContent: 'space-between',
       alignItems: 'baseline',
-      marginBottom: 8,
+      marginBottom: space.sm,
     },
     title: {
-      color: colors.textMuted,
-      fontSize: 11,
-      fontWeight: '600',
-      textTransform: 'uppercase',
+      fontFamily: fonts.bold,
+      fontSize: size.small,
+      color: colors.inkSoft,
     },
     peak: {
-      color: colors.textPrimary,
-      fontSize: 13,
-      fontWeight: '700',
+      fontFamily: fonts.heavy,
+      fontSize: size.small,
+      color: colors.ink,
     },
     plot: {
-      height: 110,
+      height: PLOT_HEIGHT,
     },
     empty: {
-      color: colors.placeholder,
-      fontSize: 13,
-      textAlign: 'center',
-      paddingVertical: 36,
+      fontFamily: fonts.regular,
+      fontSize: size.small,
+      color: colors.muted,
+      paddingVertical: space.xl,
     },
     axis: {
       flexDirection: 'row',
       justifyContent: 'space-between',
-      marginTop: 4,
+      marginTop: space.xs,
     },
     axisLabel: {
-      color: colors.textMuted,
-      fontSize: 10,
+      fontFamily: fonts.regular,
+      fontSize: size.caption,
+      color: colors.muted,
     },
   });

@@ -1,8 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Text, View } from 'react-native';
+import { BlurTargetView } from 'expo-blur';
+import { useFonts } from 'expo-font';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useConnection } from './src/ble/useConnection';
+import { Backdrop } from './src/components/Backdrop';
+import { Glass } from './src/components/Glass';
 import { MotorcycleSelector } from './src/components/MotorcycleSelector';
 import { Screen } from './src/components/Screen';
 import { getActiveMotorcycle, setActiveMotorcycle } from './src/data/motorcycleRepository';
@@ -16,21 +20,30 @@ import { TripDetailScreen } from './src/screens/TripDetailScreen';
 import { TripsScreen } from './src/screens/TripsScreen';
 import { SettingsProvider, useSettings } from './src/settings/SettingsContext';
 import { promptIgnoreBatteryOptimizations } from './src/system/batteryOptimization';
-import { ThemeProvider, useTheme } from './src/theme';
+import { ThemeProvider, fontSources, useTheme } from './src/theme';
 import type { Motorcycle } from './src/types/motorcycle';
 import type { Trip } from './src/types/trip';
 import { createStyles } from './App.styles';
 
 const TRIPS_LIST_LIMIT = 100;
 
+/** Não desenha nada até a fonte do sistema (Manrope) estar carregada; se falhar, segue com a do telemóvel. */
+function FontGate({ children }: { children: React.ReactNode }) {
+  const [loaded, error] = useFonts(fontSources);
+  if (!loaded && !error) return null;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
     <SafeAreaProvider>
-      <ThemeProvider>
-        <SettingsProvider>
-          <AppContent />
-        </SettingsProvider>
-      </ThemeProvider>
+      <FontGate>
+        <ThemeProvider>
+          <SettingsProvider>
+            <AppContent />
+          </SettingsProvider>
+        </ThemeProvider>
+      </FontGate>
     </SafeAreaProvider>
   );
 }
@@ -46,6 +59,7 @@ function AppContent() {
   const [selectedMotorcycle, setSelectedMotorcycle] = useState<Motorcycle | null>(null);
   const [tab, setTab] = useState<TabName>('live');
   const [openTripId, setOpenTripId] = useState<string | null>(null);
+  const blurTargetRef = useRef<View>(null);
 
   const refreshTrips = async () => {
     setTrips(await listTrips(TRIPS_LIST_LIMIT));
@@ -151,6 +165,7 @@ function AppContent() {
   if (!isDbReady) {
     return (
       <View style={styles.loading}>
+        <Backdrop />
         <ActivityIndicator color={colors.accent} />
       </View>
     );
@@ -160,15 +175,18 @@ function AppContent() {
   if (!selectedMotorcycle) {
     return (
       <View style={styles.root}>
+        <Backdrop />
         <StatusBar style={colors.statusBarStyle} />
         <Screen>
           <View style={styles.header}>
-            <Text style={styles.title}>
-              APEXLOG <Text style={styles.subtitle}>MOBILE</Text>
+            <Text style={styles.title} accessibilityRole="header">
+              ApexLog
             </Text>
-            <Text style={styles.description}>Escolhe a mota que vais usar</Text>
+            <Text style={styles.description}>Escolhe a mota que vais usar.</Text>
           </View>
-          <MotorcycleSelector selectedId={null} onSelect={handleSelectMotorcycle} />
+          <Glass>
+            <MotorcycleSelector selectedId={null} onSelect={handleSelectMotorcycle} />
+          </Glass>
         </Screen>
       </View>
     );
@@ -220,9 +238,13 @@ function AppContent() {
   return (
     <View style={styles.root}>
       <StatusBar style={colors.statusBarStyle} />
-      <View style={styles.content}>{content}</View>
+      <BlurTargetView ref={blurTargetRef} style={styles.target}>
+        <Backdrop />
+        <View style={styles.content}>{content}</View>
+      </BlurTargetView>
       <TabBar
         current={tab}
+        blurTarget={blurTargetRef}
         onChange={(next) => {
           setOpenTripId(null);
           setTab(next);

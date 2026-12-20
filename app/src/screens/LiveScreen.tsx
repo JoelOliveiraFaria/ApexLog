@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { UseConnectionResult } from '../ble/useConnection';
+import { Button } from '../components/Button';
+import { Glass } from '../components/Glass';
+import { RingGauge } from '../components/RingGauge';
 import { Screen } from '../components/Screen';
 import { formatClock } from '../domain/format';
 import { formatSpeed, formatTemperature, speedUnit, temperatureUnit } from '../domain/units';
@@ -9,6 +12,9 @@ import { REPLAY_SPEED, type TripReplay } from '../hooks/useTripReplay';
 import { useSettings } from '../settings/SettingsContext';
 import { useTheme } from '../theme';
 import { createStyles } from './LiveScreen.styles';
+
+/** Fim de escala do anel de RPM. */
+const TACH_MAX_RPM = 10500;
 
 interface LiveScreenProps {
   connection: UseConnectionResult;
@@ -21,18 +27,20 @@ interface LiveScreenProps {
 
 /** Texto do estado da ligação ao adaptador. */
 function describeConnection(connection: UseConnectionResult): string {
-  const target = connection.adapterName ?? 'adaptador';
+  const target = connection.adapterName ?? 'o adaptador';
   switch (connection.status) {
     case 'connecting':
-      return `A ligar a ${target}...`;
+      return `A ligar a ${target}`;
     case 'initializing':
-      return 'A inicializar o protocolo ELM327...';
+      return 'A inicializar o protocolo ELM327';
     case 'lost':
-      return `Ligação perdida. A tentar reconectar${connection.attempt > 0 ? ` (tentativa ${connection.attempt})` : ''}...`;
+      return connection.attempt > 0
+        ? `Ligação perdida. A reconectar, tentativa ${connection.attempt}`
+        : 'Ligação perdida. A reconectar';
     case 'ready':
       return `Ligado a ${target}`;
     default:
-      return 'A preparar o Bluetooth...';
+      return 'A preparar o Bluetooth';
   }
 }
 
@@ -63,158 +71,195 @@ export function LiveScreen({
   const connected = connection.status === 'ready' && connection.client !== null;
   const showGauges = replaying || connected || telemetry.isRecording;
 
-  const recordingText = telemetry.isRecording
-    ? `A GRAVAR · ${formatClock(now - (telemetry.recordingStartedAt ?? now))} · ${telemetry.pointsRecorded} pontos`
+  const rpm = sample?.rpm ?? null;
+  const speedText = formatSpeed(sample?.speedKmh ?? null, units);
+  const recordingMeta = telemetry.isRecording
+    ? `${telemetry.pointsRecorded} leituras guardadas`
     : settings.autoRecordEnabled
-      ? 'À ESPERA · começa sozinha ao arrancar'
-      : 'GRAVAÇÃO MANUAL';
+      ? 'A viagem começa sozinha quando arrancares.'
+      : 'Gravação automática desligada. Usa o botão.';
 
   return (
     <Screen>
       <View style={styles.header}>
-        <Text style={styles.title}>
-          APEXLOG <Text style={styles.subtitle}>AO VIVO</Text>
+        <Text style={styles.title} accessibilityRole="header">
+          Ao vivo
         </Text>
-        <Text style={styles.description}>
-          {motorcycleLabel} · {replaying ? 'Replay de viagem' : describeConnection(connection)}
-        </Text>
+        <Text style={styles.subtitle}>{motorcycleLabel}</Text>
       </View>
 
       {replaying && (
-        <View style={styles.replayBox}>
-          <Text style={styles.replayText}>
-            REPLAY ×{REPLAY_SPEED} · {Math.round(replay.progress * 100)}% (dados de uma viagem gravada)
+        <Glass variant="tile">
+          <Text style={styles.signTitle}>Replay x{REPLAY_SPEED}</Text>
+          <Text style={styles.signBody}>
+            {Math.round(replay.progress * 100)}% de uma viagem gravada. Nada é guardado.
           </Text>
-          <TouchableOpacity style={styles.secondaryButton} onPress={replay.stop}>
-            <Text style={styles.secondaryButtonText}>Parar replay</Text>
-          </TouchableOpacity>
-        </View>
+          <View style={styles.signActions}>
+            <Button label="Parar replay" variant="glass" onPress={replay.stop} />
+          </View>
+        </Glass>
       )}
 
       {showGauges ? (
         <>
+          {!replaying && connection.status === 'ready' && (
+            <Glass variant="flat" strong>
+              <View style={styles.statusRow}>
+                <View style={styles.liveDot} />
+                <Text style={styles.statusText}>{describeConnection(connection)}</Text>
+              </View>
+            </Glass>
+          )}
+
           {!replaying && connection.status !== 'ready' && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{describeConnection(connection)}</Text>
+            <View style={styles.warn}>
+              <Text style={styles.warnText}>{describeConnection(connection)}</Text>
             </View>
           )}
 
           {!replaying && connection.status === 'ready' && telemetry.ignitionOff && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>
-                A mota não responde (ignição desligada?). A ler de 5 em 5 segundos até voltar.
-              </Text>
+            <View style={[styles.warn, styles.gap]}>
+              <Text style={styles.warnText}>A mota não responde. A ler de 5 em 5 segundos até voltar.</Text>
             </View>
           )}
 
           {telemetry.lastError && !replaying && (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{telemetry.lastError}</Text>
+            <View style={styles.gap}>
+              <Glass variant="flat" strong>
+                <Text style={styles.errorText}>{telemetry.lastError}</Text>
+              </Glass>
             </View>
           )}
 
-          <View style={styles.speedCard}>
-            <Text style={styles.speedValue}>{formatSpeed(sample?.speedKmh ?? null, units)}</Text>
-            <Text style={styles.speedUnit}>{speedUnit(units)}</Text>
+          <View style={styles.gap}>
+            <Glass variant="panel">
+              <View style={styles.ringWrap}>
+                <RingGauge value={rpm === null ? null : rpm / TACH_MAX_RPM}>
+                  <Text style={styles.speedFigure} accessibilityLabel={`Velocidade ${speedText} ${speedUnit(units)}`}>
+                    {speedText}
+                  </Text>
+                  <Text style={styles.speedUnit}>{speedUnit(units)}</Text>
+                </RingGauge>
+              </View>
+              <View style={styles.rpmRow}>
+                <Text style={styles.rpmLabel}>Rotações por minuto</Text>
+                <Text style={styles.rpmFigure}>{rpm ?? '--'}</Text>
+              </View>
+            </Glass>
           </View>
 
-          <View style={styles.gaugeRow}>
-            <View style={styles.gaugeCard}>
-              <Text style={styles.gaugeLabel}>RPM</Text>
-              <Text style={styles.gaugeValue}>{sample?.rpm ?? '--'}</Text>
+          <View style={styles.tiles}>
+            <View style={styles.tile}>
+              <Glass variant="tile">
+                <Text style={styles.tileLabel}>Acelerador</Text>
+                <Text style={styles.tileFigure}>
+                  {sample?.throttlePct ?? '--'}
+                  <Text style={styles.tileUnit}> %</Text>
+                </Text>
+              </Glass>
             </View>
-            <View style={styles.gaugeCard}>
-              <Text style={styles.gaugeLabel}>Acelerador</Text>
-              <Text style={styles.gaugeValue}>
-                {sample?.throttlePct ?? '--'} <Text style={styles.gaugeUnit}>%</Text>
-              </Text>
-            </View>
-            <View style={styles.gaugeCard}>
-              <Text style={styles.gaugeLabel}>Motor</Text>
-              <Text style={styles.gaugeValue}>
-                {formatTemperature(sample?.engineTempC ?? null, units)}{' '}
-                <Text style={styles.gaugeUnit}>{temperatureUnit(units)}</Text>
-              </Text>
+            <View style={styles.tile}>
+              <Glass variant="tile">
+                <Text style={styles.tileLabel}>Motor</Text>
+                <Text style={styles.tileFigure}>
+                  {formatTemperature(sample?.engineTempC ?? null, units)}
+                  <Text style={styles.tileUnit}> {temperatureUnit(units)}</Text>
+                </Text>
+              </Glass>
             </View>
           </View>
 
           {!replaying && (
             <>
-              <View style={styles.statusBox}>
-                <Text style={styles.statusLabel}>Gravação</Text>
-                <Text style={[styles.statusValue, telemetry.isRecording ? styles.textGreen : styles.textOrange]}>
-                  {recordingText}
-                </Text>
+              <View style={styles.gap}>
+                <Glass variant="tile">
+                  <View style={styles.recordTop}>
+                    <Text style={styles.recordState}>{telemetry.isRecording ? 'A gravar' : 'À espera'}</Text>
+                    {telemetry.isRecording && (
+                      <Text style={styles.recordClock}>
+                        {formatClock(now - (telemetry.recordingStartedAt ?? now))}
+                      </Text>
+                    )}
+                  </View>
+                  <Text style={styles.recordMeta}>{recordingMeta}</Text>
+                </Glass>
               </View>
 
-              <TouchableOpacity
-                style={[
-                  styles.button,
-                  telemetry.isRecording && styles.buttonStop,
-                  isToggling && styles.buttonDisabled,
-                ]}
-                onPress={onToggleRecording}
-                disabled={isToggling}
-              >
-                <Text style={styles.buttonText}>
-                  {telemetry.isRecording ? 'Finalizar viagem' : 'Iniciar gravação'}
-                </Text>
-              </TouchableOpacity>
+              <View style={styles.gap}>
+                <Button
+                  label={telemetry.isRecording ? 'Finalizar viagem' : 'Iniciar gravação'}
+                  variant={telemetry.isRecording ? 'danger' : 'primary'}
+                  disabled={isToggling}
+                  onPress={onToggleRecording}
+                />
+              </View>
             </>
           )}
         </>
       ) : (
         <>
           {connection.status === 'permissionsDenied' && (
-            <>
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>
-                  Faltam as permissões de Bluetooth. Sem elas a app não consegue ligar ao adaptador.
-                </Text>
+            <Glass>
+              <Text style={styles.signTitle}>Faltam permissões</Text>
+              <Text style={styles.signBody}>Sem Bluetooth a app não consegue ligar ao adaptador.</Text>
+              <View style={styles.signActions}>
+                <Button label="Dar permissões" onPress={connection.retryPermissions} />
               </View>
-              <TouchableOpacity style={styles.button} onPress={connection.retryPermissions}>
-                <Text style={styles.buttonText}>Dar permissões</Text>
-              </TouchableOpacity>
-            </>
+            </Glass>
           )}
 
           {connection.status === 'bluetoothOff' && (
-            <>
-              <View style={styles.statusBox}>
-                <Text style={styles.statusLabel}>Bluetooth</Text>
-                <Text style={styles.statusValue}>DESLIGADO</Text>
+            <Glass>
+              <Text style={styles.signTitle}>Bluetooth desligado</Text>
+              <Text style={styles.signBody}>Liga-o e a app continua sozinha.</Text>
+              <View style={styles.signActions}>
+                <Button label="Ligar Bluetooth" onPress={connection.enableBluetooth} />
               </View>
-              <TouchableOpacity style={styles.button} onPress={connection.enableBluetooth}>
-                <Text style={styles.buttonText}>Ligar Bluetooth</Text>
-              </TouchableOpacity>
-            </>
+            </Glass>
           )}
 
           {connection.status === 'scanning' && (
             <>
-              <Text style={styles.sectionTitle}>Escolhe o teu adaptador OBD2 (só da primeira vez):</Text>
-              {connection.adapters.map((adapter) => (
-                <TouchableOpacity
-                  key={adapter.id}
-                  style={styles.deviceCard}
-                  onPress={() => connection.selectAdapter(adapter.id)}
-                >
-                  <View>
-                    <Text style={styles.deviceName}>{adapter.name}</Text>
-                    <Text style={styles.deviceMac}>{adapter.id}</Text>
+              <Glass>
+                <Text style={styles.signTitle}>Escolhe o adaptador</Text>
+                <Text style={styles.signBody}>Só da primeira vez. Depois liga sozinho.</Text>
+                {connection.adapters.length === 0 && (
+                  <View style={styles.searching}>
+                    <ActivityIndicator color={colors.accent} />
+                    <Text style={styles.searchingText}>A procurar. Liga a mota para o adaptador aparecer.</Text>
                   </View>
-                  <Text style={styles.connectLink}>Ligar →</Text>
-                </TouchableOpacity>
-              ))}
-              {connection.adapters.length === 0 && (
-                <View>
-                  <ActivityIndicator color={colors.accent} />
-                  <Text style={styles.emptyText}>
-                    A procurar o adaptador. Liga a mota (ou a ignição) para ele ligar.
-                  </Text>
+                )}
+              </Glass>
+
+              {connection.adapters.length > 0 && (
+                <View style={styles.gap}>
+                  <Glass variant="tile">
+                    {connection.adapters.map((adapter) => (
+                      <Pressable
+                        key={adapter.id}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Ligar a ${adapter.name}`}
+                        style={styles.adapter}
+                        onPress={() => connection.selectAdapter(adapter.id)}
+                      >
+                        <View>
+                          <Text style={styles.adapterName}>{adapter.name}</Text>
+                          <Text style={styles.adapterId}>{adapter.id}</Text>
+                        </View>
+                        <Text style={styles.adapterAction}>Ligar</Text>
+                      </Pressable>
+                    ))}
+                  </Glass>
                 </View>
               )}
-              {connection.error && <Text style={styles.errorText}>{connection.error}</Text>}
+
+              {connection.error && (
+                <View style={styles.gap}>
+                  <Glass variant="flat" strong>
+                    <Text style={styles.errorText}>{connection.error}</Text>
+                  </Glass>
+                </View>
+              )}
             </>
           )}
 
@@ -223,14 +268,16 @@ export function LiveScreen({
             connection.status === 'initializing' ||
             connection.status === 'lost') && (
             <>
-              <View style={styles.statusBox}>
-                <Text style={styles.statusLabel}>Estado do adaptador</Text>
-                <Text style={styles.statusValue}>{describeConnection(connection)}</Text>
-              </View>
+              <Glass>
+                <Text style={styles.signTitle}>{describeConnection(connection)}</Text>
+                <Text style={styles.signBody}>Liga a mota. A app liga sozinha ao adaptador.</Text>
+              </Glass>
 
               {connection.error && connection.status === 'lost' && (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{connection.error}</Text>
+                <View style={styles.gap}>
+                  <Glass variant="flat" strong>
+                    <Text style={styles.errorText}>{connection.error}</Text>
+                  </Glass>
                 </View>
               )}
             </>

@@ -13,7 +13,7 @@
       "compileSdkVersion": 35,
       "targetSdkVersion": 35,
       "adaptiveIcon": {
-        "backgroundColor": "#020617",
+        "backgroundColor": "#07111c",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -50,7 +50,8 @@
       "expo-sqlite",
       "./plugins/withForegroundServiceType",
       "./plugins/withReleaseSigning",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-font"
     ]
   }
 }
