@@ -157,8 +157,9 @@ export function SettingsScreen({
             ]}
           />
           <Text style={styles.hint}>
-            O GPS guarda a posição só neste telemóvel. As ruas vêm do OpenStreetMap e precisam de internet; ao
-            mostrá-las, o OpenStreetMap vê a zona da viagem que estás a abrir. Se o GPS foi ligado agora, reinicia
+            O GPS guarda a posição só neste telemóvel. As ruas vêm do Google Maps (ou do OpenStreetMap, se a
+            app não tiver chave da Google) e precisam de internet; ao mostrá-las, esse serviço vê a zona da viagem
+            que estás a abrir. Se o GPS foi ligado agora, reinicia
             a app para ele funcionar com o ecrã bloqueado.
           </Text>
         </Glass>

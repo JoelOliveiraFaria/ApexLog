@@ -7,6 +7,8 @@ const SINGLE_POINT_ZOOM = 16;
 export interface MapTile {
   key: string;
   uri: string;
+  /** Nome do mosaico na cache do telemóvel. */
+  fileName: string;
   /** Posição do canto superior esquerdo do mosaico dentro da vista, em píxeis. */
   left: number;
   top: number;
@@ -88,6 +90,7 @@ export function buildMapView(points: RoutePoint[], width: number, height: number
       tiles.push({
         key: `${zoom}/${wrappedX}/${ty}@${tx}`,
         uri: tileUrl(zoom, wrappedX, ty),
+        fileName: `${zoom}_${wrappedX}_${ty}.png`,
         left: tx * TILE_SIZE - originX,
         top: ty * TILE_SIZE - originY,
         size: TILE_SIZE,

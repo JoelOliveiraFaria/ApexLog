@@ -18,7 +18,7 @@ Three tabs in a floating glass bar:
 - **Viagens (trips).** The list of trips, and a detail page with the figures, the charts, the route map, CSV export, replay and delete.
 - **Definições (settings).** Active motorcycle, saved adapter, automatic recording thresholds, GPS and map options, units (metric or imperial) and theme (light or dark).
 
-The route is always drawn from the GPS points. With internet and the "Ruas e percurso" option, OpenStreetMap tiles are drawn underneath, in the same projection. Showing tiles tells OpenStreetMap which area you are looking at, so it can be switched off. GPS is only used while a trip is being recorded, and positions never leave the phone.
+The route is always drawn from the GPS points. With the "Ruas e percurso" option it is shown on Google Maps; tapping the map opens it full screen with zoom. In a build without a Google Maps key, OpenStreetMap tiles (cached on the phone for 30 days) are drawn under the route instead, without zoom. Either service sees which area you are looking at, so streets can be switched off. GPS is only used while a trip is being recorded, and recorded trips are stored only on the phone.
 
 ## Architecture
 
@@ -56,6 +56,16 @@ Run the tests and the type check with:
 npm test
 npx tsc --noEmit
 ```
+
+## Google Maps key (optional)
+
+Create an API key in Google Cloud with **Maps SDK for Android** enabled, restrict it to that API and to the package `com.joelfaria.apexlog` with the SHA-1 of your signing certificate, and put it in `app/.env` (ignored by Git):
+
+```properties
+GOOGLE_MAPS_API_KEY=...
+```
+
+Run `npx expo prebuild --platform android` and rebuild after adding or changing it.
 
 ## Release APK
 

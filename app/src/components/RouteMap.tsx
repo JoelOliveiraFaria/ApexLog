@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Image as SvgImage, Line, Path } from 'react-native-svg';
 import { buildMapView } from '../domain/mapTiles';
 import type { RoutePoint } from '../domain/route';
+import { loadMapTile } from '../system/mapTileCache';
 import { useTheme } from '../theme';
 import { createStyles } from './RouteMap.styles';
 
@@ -27,6 +28,25 @@ export function RouteMap({ points, showTiles }: RouteMapProps) {
   const [box, setBox] = useState({ width: 0, height: 0 });
 
   const view = useMemo(() => buildMapView(points, box.width, box.height), [points, box.width, box.height]);
+
+  /** Ficheiros locais dos mosaicos já disponíveis, pelo nome na cache. */
+  const [tileFiles, setTileFiles] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!showTiles || !view) return;
+    let cancelled = false;
+    for (const tile of view.tiles) {
+      void loadMapTile(tile).then((uri) => {
+        if (uri && !cancelled) setTileFiles((current) => ({ ...current, [tile.fileName]: uri }));
+      });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [showTiles, view]);
+
+  const readyTiles = showTiles && view ? view.tiles.filter((tile) => tileFiles[tile.fileName]) : [];
+  const hasTiles = readyTiles.length > 0;
 
   const path = useMemo(() => {
     if (!view) return '';
@@ -56,27 +76,26 @@ export function RouteMap({ points, showTiles }: RouteMapProps) {
     <View style={styles.frame} onLayout={handleLayout} accessibilityLabel="Mapa do percurso da viagem">
       {view && start && end && (
         <Svg width={box.width} height={box.height}>
-          {!showTiles &&
+          {!hasTiles &&
             gridX.map((x) => (
               <Line key={`gx${x}`} x1={x} y1={0} x2={x} y2={box.height} stroke={colors.divider} strokeWidth={1} />
             ))}
-          {!showTiles &&
+          {!hasTiles &&
             gridY.map((y) => (
               <Line key={`gy${y}`} x1={0} y1={y} x2={box.width} y2={y} stroke={colors.divider} strokeWidth={1} />
             ))}
 
-          {showTiles &&
-            view.tiles.map((tile) => (
-              <SvgImage
-                key={tile.key}
-                x={tile.left}
-                y={tile.top}
-                width={tile.size}
-                height={tile.size}
-                href={{ uri: tile.uri }}
-                preserveAspectRatio="none"
-              />
-            ))}
+          {readyTiles.map((tile) => (
+            <SvgImage
+              key={tile.key}
+              x={tile.left}
+              y={tile.top}
+              width={tile.size}
+              height={tile.size}
+              href={{ uri: tileFiles[tile.fileName] }}
+              preserveAspectRatio="none"
+            />
+          ))}
 
           <Path
             d={path}
@@ -99,7 +118,7 @@ export function RouteMap({ points, showTiles }: RouteMapProps) {
           <Circle cx={end.x} cy={end.y} r={MARKER_RADIUS} fill={colors.ink} stroke={colors.chip} strokeWidth={3} />
         </Svg>
       )}
-      {showTiles && <Text style={styles.attribution}>© OpenStreetMap</Text>}
+      {hasTiles && <Text style={styles.attribution}>© OpenStreetMap</Text>}
     </View>
   );
 }

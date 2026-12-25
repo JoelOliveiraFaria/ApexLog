@@ -16,7 +16,11 @@ export const createStyles = (colors: ColorPalette) =>
       bottom: space.xs,
       fontFamily: fonts.regular,
       fontSize: size.caption,
-      color: colors.inkSoft,
+      // Os mosaicos são claros nos dois temas: o crédito leva fundo próprio para se ler sempre.
+      color: colors.accentInk,
+      backgroundColor: colors.accent,
+      paddingHorizontal: space.xs,
+      borderRadius: space.xs,
     },
     empty: {
       fontFamily: fonts.regular,

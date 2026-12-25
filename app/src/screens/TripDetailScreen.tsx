@@ -3,8 +3,8 @@ import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import { Button } from '../components/Button';
 import { Glass } from '../components/Glass';
 import { LineChart } from '../components/LineChart';
-import { RouteMap } from '../components/RouteMap';
 import { Screen } from '../components/Screen';
+import { TripMap } from '../components/TripMap';
 import { deleteTrip, getSamples, getTrip } from '../data/tripRepository';
 import { downsample } from '../domain/downsample';
 import { formatDateTime, formatDuration } from '../domain/format';
@@ -200,7 +200,7 @@ export function TripDetailScreen({ tripId, onBack, onDeleted, onReplay }: TripDe
           <View style={styles.mapWrap}>
             <Glass variant="tile">
               <Text style={styles.sectionTitle}>Percurso</Text>
-              <RouteMap points={route} showTiles={settings.showMapTiles} />
+              <TripMap points={route} showTiles={settings.showMapTiles} />
             </Glass>
           </View>
 
